@@ -54,6 +54,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
+import com.kino.desktop.ui.theme.KinoCrimson
+import com.kino.desktop.ui.theme.KinoCrimsonDeep
+import com.kino.desktop.ui.theme.KinoCrimsonHover
 import com.kino.desktop.ui.theme.KinoMotion
 import com.kino.desktop.ui.theme.KinoRedGlow
 import com.kino.desktop.ui.theme.LocalReducedMotion
@@ -232,10 +235,85 @@ fun KinoMediaImage(
 }
 
 @Composable
+fun KinoPrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(14.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    val glowElevation by animateDpAsState(
+        targetValue = when {
+            !enabled || reducedMotion -> 0.dp
+            pressed -> 4.dp
+            hovered || focused -> 16.dp
+            else -> 10.dp
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "primary_btn_glow"
+    )
+    val topColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        pressed -> KinoCrimsonDeep
+        hovered -> KinoCrimsonHover
+        else -> KinoCrimsonHover
+    }
+    val bottomColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        pressed -> KinoCrimsonDeep
+        hovered -> KinoCrimson
+        else -> KinoCrimson
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .shadow(
+                elevation = glowElevation,
+                shape = shape,
+                ambientColor = KinoRedGlow,
+                spotColor = KinoRedGlow
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(colors = listOf(topColor, bottomColor)))
+            .border(
+                width = if (focused || hovered) 1.dp else 0.5.dp,
+                color = if (enabled) Color.White.copy(alpha = if (focused) 0.55f else 0.16f) else Color.Transparent,
+                shape = shape
+            )
+            .hoverable(interactionSource, enabled = enabled)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
 fun AnimatedProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    height: Dp = 3.5.dp,
+    height: Dp = 4.dp,
     trackColor: Color = Color.White.copy(alpha = 0.22f),
     fillColor: Color = MaterialTheme.colorScheme.primary
 ) {
@@ -262,10 +340,87 @@ fun AnimatedProgressBar(
                 modifier = Modifier
                     .fillMaxWidth(animated)
                     .height(height)
+                    .shadow(elevation = 6.dp, shape = CircleShape, ambientColor = KinoRedGlow, spotColor = KinoRedGlow)
                     .clip(CircleShape)
                     .background(fillColor)
             )
         }
+    }
+}
+
+/**
+ * Full-width interactive row card (episode rows, downloads, folders) with subtle surface
+ * brightening + soft red border/glow on hover and ZERO scaling so rows never stick out past list edges.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun InteractiveRowCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onContextAction: (() -> Unit)? = null,
+    shape: Shape = RoundedCornerShape(16.dp),
+    isHighlighted: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+    val active = hovered || focused
+
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            active -> KinoCrimson.copy(alpha = 0.85f)
+            isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "row_border"
+    )
+    val hoverOverlay by animateColorAsState(
+        targetValue = when {
+            active -> Color.White.copy(alpha = 0.045f)
+            isHighlighted -> KinoCrimson.copy(alpha = 0.09f)
+            else -> Color.Transparent
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "row_hover_bg"
+    )
+    val glowElevation by animateDpAsState(
+        targetValue = if (active && !reducedMotion) 10.dp else 0.dp,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "row_glow"
+    )
+
+    var baseModifier = modifier
+        .shadow(
+            elevation = glowElevation,
+            shape = shape,
+            ambientColor = KinoRedGlow,
+            spotColor = KinoRedGlow
+        )
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surface)
+        .background(hoverOverlay)
+        .border(if (active || isHighlighted) 1.5.dp else 1.dp, borderColor, shape)
+        .hoverable(interactionSource)
+        .combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onContextAction
+        )
+
+    if (onContextAction != null) {
+        baseModifier = baseModifier.onClick(
+            matcher = PointerMatcher.mouse(PointerButton.Secondary),
+            onClick = onContextAction
+        )
+    }
+
+    Box(modifier = baseModifier) {
+        content()
     }
 }
 

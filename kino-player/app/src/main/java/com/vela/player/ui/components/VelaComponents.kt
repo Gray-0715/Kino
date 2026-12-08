@@ -20,7 +20,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,7 +82,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.vela.player.ui.theme.KinoMotion
 import com.vela.player.ui.theme.LocalReducedMotion
+import com.vela.player.ui.theme.VelaAmber
+import com.vela.player.ui.theme.VelaRedDeep
 import com.vela.player.ui.theme.VelaRedGlow
+import com.vela.player.ui.theme.VelaRedHover
 import java.io.File
 
 @Composable
@@ -134,11 +142,73 @@ fun VelaMediaImage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun VelaPrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(14.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.975f else 1f,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "primary_btn_scale"
+    )
+    val topColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        pressed -> VelaRedDeep
+        else -> VelaRedHover
+    }
+    val bottomColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        pressed -> VelaRedDeep
+        else -> VelaAmber
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .shadow(
+                elevation = if (enabled) 10.dp else 0.dp,
+                shape = shape,
+                ambientColor = VelaRedGlow,
+                spotColor = VelaRedGlow
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(colors = listOf(topColor, bottomColor)))
+            .border(0.5.dp, if (enabled) Color.White.copy(alpha = 0.16f) else Color.Transparent, shape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                content = content
+            )
+        }
+    }
+}
+
 @Composable
 fun AnimatedProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    height: Dp = 3.5.dp,
+    height: Dp = 4.dp,
     trackColor: Color = Color.White.copy(alpha = 0.22f),
     fillColor: Color = MaterialTheme.colorScheme.primary
 ) {
@@ -165,6 +235,7 @@ fun AnimatedProgressBar(
                 modifier = Modifier
                     .fillMaxWidth(animated)
                     .height(height)
+                    .shadow(elevation = 6.dp, shape = CircleShape, ambientColor = VelaRedGlow, spotColor = VelaRedGlow)
                     .clip(CircleShape)
                     .background(fillColor)
             )

@@ -20,7 +20,7 @@ enum class ThemeMode { OLED_DARK, LIGHT, SYSTEM }
 
 @Serializable
 enum class AccentPreset(val label: String, val darkHex: Long, val lightHex: Long, val containerDarkHex: Long, val highlightHex: Long) {
-    CRIMSON("Cinema Red", 0xFFE50914, 0xFFB20710, 0xFF2B0B0E, 0xFFFF5A63),
+    CRIMSON("Cinema Red", 0xFFE50914, 0xFFB20710, 0xFF3A080C, 0xFFFFFFFF),
     GOLD("Warm Gold", 0xFFF4B844, 0xFFC88A12, 0xFF2B200B, 0xFFFFDA85),
     OCEAN("Ocean Blue", 0xFF3B82F6, 0xFF1D4ED8, 0xFF0E1D38, 0xFF8AB4FF),
     EMERALD("Emerald", 0xFF10B981, 0xFF059669, 0xFF0B291F, 0xFF6EE7B7),

@@ -89,6 +89,7 @@ fun SeriesDetailScreen(
                             path = currentDetail.backdropPath ?: currentDetail.posterPath,
                             contentDescription = currentDetail.title,
                             showPlaceholderIcon = false,
+                            maxDimensionPx = 1440,
                             modifier = Modifier
                                 .matchParentSize()
                                 .graphicsLayer {
@@ -99,9 +100,10 @@ fun SeriesDetailScreen(
                         Box(
                             modifier = Modifier.matchParentSize().background(
                                 Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.62f),
-                                    0.28f to Color.Black.copy(alpha = 0.24f),
-                                    0.68f to Color.Black.copy(alpha = 0.80f),
+                                    0.0f to Color.Black.copy(alpha = 0.22f),
+                                    0.18f to Color.Transparent,
+                                    0.56f to Color(0xFF0A0A0D).copy(alpha = 0.26f),
+                                    0.80f to Color(0xFF0A0A0D).copy(alpha = 0.78f),
                                     1.0f to MaterialTheme.colorScheme.background
                                 )
                             )
@@ -120,13 +122,13 @@ fun SeriesDetailScreen(
                                 add("${currentDetail.seasons.size} ${if (currentDetail.seasons.size == 1) "Season" else "Seasons"}")
                                 add("${currentDetail.watchedCount}/${currentDetail.totalCount} watched")
                             }
-                            Text(metaParts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.82f))
+                            Text(metaParts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.88f))
                             currentDetail.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                                Text(overview, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.76f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Text(overview, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.82f), maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                             currentDetail.primaryActionEpisode?.let { target ->
                                 Spacer(Modifier.height(6.dp))
-                                Button(
+                                KinoPrimaryButton(
                                     onClick = { onPlayEpisode(target.media.fingerprint, false) },
                                     shape = RoundedCornerShape(14.dp),
                                     contentPadding = PaddingValues(vertical = 13.dp, horizontal = 28.dp),
@@ -135,7 +137,7 @@ fun SeriesDetailScreen(
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
                                     val verb = if (currentDetail.primaryActionIsResume) "Resume" else "Play"
-                                    Text("$verb ${target.displayCode}")
+                                    Text("$verb ${LibraryRepository.formatSeasonEp(target.season, target.episode, target.episodeEnd)}", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -155,8 +157,8 @@ fun SeriesDetailScreen(
                                     label = { Text(if (seasonNum == 0) "Specials" else "Season $seasonNum") },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     )
                                 )
                             }
@@ -347,23 +349,16 @@ private fun EpisodeRowCard(
     onContextAction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (episode.isNextToWatch) MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-    else MaterialTheme.colorScheme.outlineVariant
-
-    PressScaleCard(
+    InteractiveRowCard(
         onClick = onClick,
         onContextAction = onContextAction,
         shape = RoundedCornerShape(16.dp),
+        isHighlighted = episode.isNextToWatch,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    if (episode.isNextToWatch) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                    else MaterialTheme.colorScheme.surface
-                )
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -393,12 +388,12 @@ private fun EpisodeRowCard(
                         color = if (episode.isNextToWatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (episode.isNextToWatch) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primary) {
                             Text(
                                 text = if (episode.positionMs > 0L && !episode.isWatched) "Resume" else "Up next",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }

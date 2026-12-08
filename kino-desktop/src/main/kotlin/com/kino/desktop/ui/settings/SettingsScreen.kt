@@ -68,6 +68,12 @@ fun SettingsScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val chipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+        )
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = ((maxWidth - 880.dp) / 2f).coerceAtLeast(28.dp), vertical = 20.dp),
@@ -124,7 +130,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.resumeRewindSeconds == sec,
                                 onClick = { scope.launch { preferencesRepository.setResumeRewindSeconds(sec) } },
-                                label = { Text("${sec}s") }
+                                label = { Text("${sec}s") },
+                                colors = chipColors
                             )
                         }
                     }
@@ -163,7 +170,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.preferredAudioLanguage == code,
                                 onClick = { scope.launch { preferencesRepository.setPreferredAudioLanguage(code) } },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -173,7 +181,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.preferredSubtitleLanguage == code,
                                 onClick = { scope.launch { preferencesRepository.setPreferredSubtitleLanguage(code) } },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -214,7 +223,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.themeMode == mode,
                                 onClick = { scope.launch { preferencesRepository.setThemeMode(mode) } },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -240,7 +250,8 @@ fun SettingsScreen(
                                             .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
                                     )
                                 },
-                                label = { Text(preset.label) }
+                                label = { Text(preset.label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -500,7 +511,8 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = tCfg.maxActiveDownloads == n,
                                     onClick = { scope.launch { preferencesRepository.updateTorrentSettings { it.copy(maxActiveDownloads = n) } } },
-                                    label = { Text("$n") }
+                                    label = { Text("$n") },
+                                    colors = chipColors
                                 )
                             }
                         }
@@ -513,7 +525,8 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = kotlin.math.abs(tCfg.stopSeedRatio - r) < 0.05f,
                                     onClick = { scope.launch { preferencesRepository.updateTorrentSettings { it.copy(stopSeedRatio = r) } } },
-                                    label = { Text(label) }
+                                    label = { Text(label) },
+                                    colors = chipColors
                                 )
                             }
                         }
@@ -709,7 +722,13 @@ private fun WatchHistoryDialogContent(
         if (history.isEmpty()) {
             Text("Videos you play will appear here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
         } else {
-            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+        )
+
+        LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                 items(history, key = { it.id }) { item ->
                     val dateStr = remember(item.watchedAtMs) {
                         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.watchedAtMs))

@@ -36,6 +36,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vela.player.data.torrent.*
 import com.vela.player.ui.components.AnimatedProgressBar
+import com.vela.player.ui.components.VelaPrimaryButton
 import com.vela.player.ui.theme.VelaRedGlow
 import java.io.File
 import java.util.Locale
@@ -217,7 +218,7 @@ fun DownloadsScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(4.dp))
-                        Button(
+                        VelaPrimaryButton(
                             onClick = {
                                 magnetInput = readClipboardMagnet()
                                 showMagnetDialog = true

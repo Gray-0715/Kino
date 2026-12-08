@@ -143,6 +143,12 @@ fun SettingsScreen(
     ) {
         SnackbarHost(hostState = snackbarHostState)
 
+        val chipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+        )
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -274,7 +280,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.resumeRewindSeconds == sec,
                                 onClick = { viewModel.setResumeRewindSeconds(sec) },
-                                label = { Text("${sec}s") }
+                                label = { Text("${sec}s") },
+                                colors = chipColors
                             )
                         }
                     }
@@ -328,7 +335,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.preferredAudioLanguage == code,
                                 onClick = { viewModel.setPreferredAudioLanguage(code) },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -342,7 +350,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.preferredSubtitleLanguage == code,
                                 onClick = { viewModel.setPreferredSubtitleLanguage(code) },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -400,7 +409,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.themeMode == mode,
                                 onClick = { viewModel.setThemeMode(mode) },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -620,7 +630,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = tCfg.maxActiveDownloads == n,
                                 onClick = { viewModel.updateTorrentSettings { it.copy(maxActiveDownloads = n) } },
-                                label = { Text("$n") }
+                                label = { Text("$n") },
+                                colors = chipColors
                             )
                         }
                     }
@@ -631,7 +642,8 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = kotlin.math.abs(tCfg.stopSeedRatio - r) < 0.05f,
                                 onClick = { viewModel.updateTorrentSettings { it.copy(stopSeedRatio = r) } },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = chipColors
                             )
                         }
                     }
@@ -832,7 +844,13 @@ internal fun WatchHistorySheetContent(
                 modifier = Modifier.padding(24.dp)
             )
         } else {
-            LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+        )
+
+        LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
                 items(items = history, key = { it.id }) { item ->
                     val dateStr = remember(item.watchedAtMs) {
                         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.watchedAtMs))

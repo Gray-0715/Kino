@@ -52,6 +52,7 @@ import com.vela.player.ui.onboarding.OnboardingScreen
 import com.vela.player.ui.player.PlayerScreen
 import com.vela.player.ui.series.SeriesDetailScreen
 import com.vela.player.ui.settings.SettingsScreen
+import com.vela.player.ui.theme.VelaNavPillBg
 import com.vela.player.ui.theme.VelaTheme
 
 object VelaRoutes {
@@ -191,8 +192,8 @@ fun VelaApp(
                                 label = { Text(tab.label) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = VelaNavPillBg,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -50,6 +55,9 @@ import com.kino.desktop.ui.player.PlayerScreen
 import com.kino.desktop.ui.series.SeriesDetailScreen
 import com.kino.desktop.ui.settings.SettingsScreen
 import com.kino.desktop.ui.theme.KinoMotion
+import com.kino.desktop.ui.theme.KinoNavPillBg
+import com.kino.desktop.ui.theme.KinoNavPillBorder
+import com.kino.desktop.ui.theme.KinoRedGlow
 import com.kino.desktop.ui.theme.KinoTheme
 import com.kino.desktop.ui.theme.isWindowsSystemDark
 import kotlinx.coroutines.*
@@ -660,6 +668,9 @@ fun main(args: Array<String>) {
                     captureScreen("desktop-series-detail", 900)
                 }
 
+                route = DesktopRoute.Downloads
+                captureScreen("desktop-downloads", 700)
+
                 route = DesktopRoute.Settings
                 captureScreen("desktop-settings", 900)
 
@@ -913,48 +924,30 @@ private fun KinoNavigationRail(
         },
         modifier = Modifier.width(86.dp).fillMaxHeight()
     ) {
-        val navColors = NavigationRailItemDefaults.colors(
-            selectedIconColor = MaterialTheme.colorScheme.primary,
-            selectedTextColor = MaterialTheme.colorScheme.primary,
-            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        NavigationRailItem(
+        KinoNavItem(
             selected = currentRoute is DesktopRoute.Home,
             onClick = onSelectHome,
-            icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-            label = { Text("Home") },
-            colors = navColors
+            icon = Icons.Rounded.Home,
+            label = "Home"
         )
-        NavigationRailItem(
+        KinoNavItem(
             selected = currentRoute is DesktopRoute.Library || currentRoute is DesktopRoute.Series,
             onClick = onSelectLibrary,
-            icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Library") },
-            label = { Text("Library") },
-            colors = navColors
+            icon = Icons.Rounded.VideoLibrary,
+            label = "Library"
         )
-        NavigationRailItem(
+        KinoNavItem(
             selected = currentRoute is DesktopRoute.Downloads,
             onClick = onSelectDownloads,
-            icon = {
-                if (activeDownloadCount > 0) {
-                    BadgedBox(badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("$activeDownloadCount") } }) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Downloads")
-                    }
-                } else {
-                    Icon(Icons.Rounded.Download, contentDescription = "Downloads")
-                }
-            },
-            label = { Text("Downloads") },
-            colors = navColors
+            icon = Icons.Rounded.Download,
+            label = "Downloads",
+            badgeCount = activeDownloadCount
         )
-        NavigationRailItem(
+        KinoNavItem(
             selected = currentRoute is DesktopRoute.Settings,
             onClick = onSelectSettings,
-            icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
-            label = { Text("Settings") },
-            colors = navColors
+            icon = Icons.Rounded.Settings,
+            label = "Settings"
         )
         Spacer(Modifier.weight(1f))
         if (isScanning) {
@@ -963,5 +956,66 @@ private fun KinoNavigationRail(
         IconButton(onClick = onOpenFile, modifier = Modifier.padding(bottom = 14.dp)) {
             Icon(Icons.Rounded.FolderOpen, contentDescription = "Open video file…", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun KinoNavItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+    badgeCount: Int = 0
+) {
+    val pillShape = RoundedCornerShape(14.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(pillShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(56.dp)
+                .height(34.dp)
+                .then(
+                    if (selected) {
+                        Modifier
+                            .shadow(10.dp, pillShape, ambientColor = KinoRedGlow, spotColor = KinoRedGlow)
+                            .clip(pillShape)
+                            .background(KinoNavPillBg)
+                            .border(1.dp, KinoNavPillBorder, pillShape)
+                    } else {
+                        Modifier.clip(pillShape)
+                    }
+                )
+        ) {
+            if (badgeCount > 0) {
+                BadgedBox(badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("$badgeCount", color = Color.White) } }) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
 }

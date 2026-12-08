@@ -91,7 +91,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionTitle("Continue watching")
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 28.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(data.continueRow, key = { "cw_${it.fingerprint}" }) { card ->
@@ -111,7 +111,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionTitle("Recently added")
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 28.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(data.recentlyAdded, key = { "rec_${it.fingerprint}" }) { item ->
@@ -133,7 +133,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionTitle("Series")
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 28.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(data.series, key = { "ser_${it.seriesId}" }) { series ->
@@ -153,7 +153,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionTitle("Movies")
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 28.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(data.movies, key = { "mov_${it.fingerprint}" }) { movie ->
@@ -375,13 +375,9 @@ private fun ContinueHeroCard(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
+                    KinoPrimaryButton(
                         onClick = onResume,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
                         contentPadding = PaddingValues(horizontal = 28.dp, vertical = 13.dp),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {

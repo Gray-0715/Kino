@@ -552,13 +552,9 @@ private fun ContinueHeroCard(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(
+                VelaPrimaryButton(
                     onClick = onResume,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {

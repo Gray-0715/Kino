@@ -24,6 +24,7 @@ import androidx.compose.ui.window.Dialog
 import com.kino.desktop.data.torrent.*
 import com.kino.desktop.platform.WindowsIntegration
 import com.kino.desktop.ui.components.AnimatedProgressBar
+import com.kino.desktop.ui.components.KinoPrimaryButton
 import com.kino.desktop.ui.theme.KinoRedGlow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -127,7 +128,7 @@ fun DownloadsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Open .torrent")
                     }
-                    Button(
+                    KinoPrimaryButton(
                         onClick = {
                             val clip = WindowsIntegration.readClipboardText()?.trim()
                             magnetText = if (clip?.startsWith("magnet:?", ignoreCase = true) == true) clip else ""
@@ -135,15 +136,12 @@ fun DownloadsScreen(
                             showMagnetDialog = true
                         },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         modifier = Modifier.heightIn(min = 42.dp)
                     ) {
                         Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Paste magnet")
+                        Text("Paste magnet", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -195,7 +193,7 @@ fun DownloadsScreen(
                             modifier = Modifier.padding(horizontal = 8.dp)
                         )
                         Spacer(Modifier.height(4.dp))
-                        Button(
+                        KinoPrimaryButton(
                             onClick = {
                                 val clip = WindowsIntegration.readClipboardText()?.trim()
                                 magnetText = if (clip?.startsWith("magnet:?", ignoreCase = true) == true) clip else ""
@@ -203,10 +201,6 @@ fun DownloadsScreen(
                                 showMagnetDialog = true
                             },
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
                             contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
                             modifier = Modifier.heightIn(min = 52.dp)
                         ) {

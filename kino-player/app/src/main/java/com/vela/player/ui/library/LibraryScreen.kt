@@ -154,8 +154,8 @@ fun LibraryScreen(
                         onClick = { viewModel.selectTab(tab) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
                         colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         icon = {},
                         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),

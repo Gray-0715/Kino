@@ -64,7 +64,7 @@ class AndroidTorrentEngine @Inject constructor(
     private val manifestFile: File get() = File(torrentsDir, "torrents.json")
     private val tempMetaDir: File get() = File(torrentsDir, "meta_tmp").apply { mkdirs() }
 
-    private val session = SessionManager()
+    @Volatile private var sessionRef: SessionManager? = null
     private val started = AtomicBoolean(false)
     private var pollJob: Job? = null
     private var settingsJob: Job? = null
@@ -93,9 +93,11 @@ class AndroidTorrentEngine @Inject constructor(
                 torrentsDir.mkdirs()
                 loadManifest()
                 currentSettings = preferencesRepository.settingsFlow.first().torrent
+                val s = SessionManager()
+                sessionRef = s
                 val sp = buildSettingsPack(currentSettings)
-                session.addListener(alertListener)
-                session.start(SessionParams(sp))
+                s.addListener(alertListener)
+                s.start(SessionParams(sp))
                 restorePersistedTorrents()
                 _stats.value = _stats.value.copy(engineReady = true, engineError = null)
                 startPolling()
@@ -130,8 +132,9 @@ class AndroidTorrentEngine @Inject constructor(
                 val next = s.torrent
                 if (next != currentSettings) {
                     currentSettings = next
-                    if (session.isRunning) {
-                        runCatching { session.applySettings(buildSettingsPack(next)) }
+                    val mgr = sessionRef
+                    if (mgr != null && mgr.isRunning) {
+                        runCatching { mgr.applySettings(buildSettingsPack(next)) }
                     }
                 }
             }
@@ -182,17 +185,18 @@ class AndroidTorrentEngine @Inject constructor(
             require(magnet.startsWith("magnet:?", ignoreCase = true)) {
                 "Not a valid magnet link (must start with magnet:?)."
             }
-            if (!session.isRunning) {
+            if (sessionRef?.isRunning != true) {
                 ensureStartedAsync()
                 repeat(35) {
-                    if (session.isRunning) return@repeat
+                    if (sessionRef?.isRunning == true) return@repeat
                     delay(100)
                 }
             }
-            require(session.isRunning) { "Torrent engine is starting up. Try again in a moment." }
+            val mgr = sessionRef
+            require(mgr != null && mgr.isRunning) { "Torrent engine is starting up. Try again in a moment." }
 
             val fetched = runCatching {
-                session.fetchMagnet(magnet, 18, tempMetaDir)
+                mgr.fetchMagnet(magnet, 18, tempMetaDir)
             }.getOrNull()
 
             if (fetched != null && fetched.isNotEmpty()) {
@@ -257,14 +261,15 @@ class AndroidTorrentEngine @Inject constructor(
         sequential: Boolean
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            if (!session.isRunning) {
+            if (sessionRef?.isRunning != true) {
                 ensureStartedAsync()
                 repeat(35) {
-                    if (session.isRunning) return@repeat
+                    if (sessionRef?.isRunning == true) return@repeat
                     delay(100)
                 }
             }
-            require(session.isRunning) { "Torrent engine is not running." }
+            val mgr = sessionRef
+            require(mgr != null && mgr.isRunning) { "Torrent engine is not running." }
             destinationDir.mkdirs()
 
             val flags: torrent_flags_t = if (sequential) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
@@ -278,14 +283,14 @@ class AndroidTorrentEngine @Inject constructor(
                     if (selectedFileIndices.isEmpty() || idx in selectedFileIndices) Priority.DEFAULT else Priority.IGNORE
                 }
                 val resumeFile = resumeFileFor(finalHash).takeIf { it.isFile }
-                session.download(ti, destinationDir, resumeFile, priorities, null, flags)
+                mgr.download(ti, destinationDir, resumeFile, priorities, null, flags)
                 if (sequential) {
                     delay(150)
                     findHandle(finalHash)?.let { prioritizeVideoEndpoints(it, ti) }
                 }
             } else {
                 finalHash = preview.infoHash.lowercase(Locale.ROOT)
-                session.download(preview.sourceUriOrPath, destinationDir, flags)
+                mgr.download(preview.sourceUriOrPath, destinationDir, flags)
             }
 
             records[finalHash] = PersistedTorrentRecord(
@@ -333,8 +338,9 @@ class AndroidTorrentEngine @Inject constructor(
 
     fun pauseAll() {
         scope.launch {
-            if (!session.isRunning) return@launch
-            val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+            val mgr = sessionRef ?: return@launch
+            if (!mgr.isRunning) return@launch
+            val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
             for (h in handles) {
                 if (!h.isValid) continue
                 val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
@@ -352,8 +358,9 @@ class AndroidTorrentEngine @Inject constructor(
 
     fun resumeAll() {
         scope.launch {
-            if (!session.isRunning) return@launch
-            val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+            val mgr = sessionRef ?: return@launch
+            if (!mgr.isRunning) return@launch
+            val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
             for (h in handles) {
                 if (!h.isValid) continue
                 val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
@@ -373,10 +380,11 @@ class AndroidTorrentEngine @Inject constructor(
 
     fun remove(infoHash: String, deleteFiles: Boolean) {
         scope.launch {
+            val mgr = sessionRef
             val h = findHandle(infoHash)
-            if (h != null && h.isValid) {
-                if (deleteFiles) session.remove(h, SessionHandle.DELETE_FILES)
-                else session.remove(h)
+            if (mgr != null && h != null && h.isValid) {
+                if (deleteFiles) mgr.remove(h, SessionHandle.DELETE_FILES)
+                else mgr.remove(h)
             }
             records.remove(infoHash)
             sortedHashes.remove(infoHash)
@@ -556,8 +564,9 @@ class AndroidTorrentEngine @Inject constructor(
             while (isActive) {
                 enforceWifiPolicy()
                 refreshSnapshot()
-                if (++tick % 30 == 0 && session.isRunning) {
-                    val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+                val mgr = sessionRef
+                if (++tick % 30 == 0 && mgr != null && mgr.isRunning) {
+                    val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
                     for (h in handles) {
                         if (h.isValid && h.needSaveResumeData()) {
                             runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
@@ -570,20 +579,22 @@ class AndroidTorrentEngine @Inject constructor(
     }
 
     private fun enforceWifiPolicy() {
-        if (!session.isRunning) return
+        val mgr = sessionRef ?: return
+        if (!mgr.isRunning) return
         val waitForWifi = currentSettings.wifiOnly && !isOnWifi()
-        if (waitForWifi && !session.isPaused) {
-            runCatching { session.pause() }
-        } else if (!waitForWifi && session.isPaused) {
-            runCatching { session.resume() }
+        if (waitForWifi && !mgr.isPaused) {
+            runCatching { mgr.pause() }
+        } else if (!waitForWifi && mgr.isPaused) {
+            runCatching { mgr.resume() }
         }
     }
 
     private fun refreshSnapshot() {
-        if (!session.isRunning) return
+        val mgr = sessionRef ?: return
+        if (!mgr.isRunning) return
         val cfg = currentSettings
         val waitingForWifi = cfg.wifiOnly && !isOnWifi()
-        val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+        val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
         val items = mutableListOf<TorrentItemUi>()
         var activeDownloads = 0
 
@@ -702,9 +713,9 @@ class AndroidTorrentEngine @Inject constructor(
         _torrents.value = items.sortedByDescending { it.addedAtMs }
         _stats.value = TorrentSessionStats(
             engineReady = true,
-            totalDownloadRateBps = session.downloadRate().coerceAtLeast(0L),
-            totalUploadRateBps = session.uploadRate().coerceAtLeast(0L),
-            dhtNodes = session.dhtNodes().coerceAtLeast(0L),
+            totalDownloadRateBps = mgr.downloadRate().coerceAtLeast(0L),
+            totalUploadRateBps = mgr.uploadRate().coerceAtLeast(0L),
+            dhtNodes = mgr.dhtNodes().coerceAtLeast(0L),
             activeCount = activeDownloads,
             waitingForWifi = waitingForWifi,
             engineError = null
@@ -712,6 +723,7 @@ class AndroidTorrentEngine @Inject constructor(
     }
 
     private fun restorePersistedTorrents() {
+        val mgr = sessionRef ?: return
         for (rec in records.values) {
             runCatching {
                 val saveDir = File(rec.savePath).apply { mkdirs() }
@@ -722,9 +734,9 @@ class AndroidTorrentEngine @Inject constructor(
                 if (rec.pausedByUser || rec.ratioStopped) flags = flags.or_(TorrentFlags.PAUSED)
 
                 if (tFile.isFile) {
-                    session.download(TorrentInfo(tFile), saveDir, rFile, null, null, flags)
+                    mgr.download(TorrentInfo(tFile), saveDir, rFile, null, null, flags)
                 } else if (!rec.magnetUri.isNullOrBlank()) {
-                    session.download(rec.magnetUri, saveDir, flags)
+                    mgr.download(rec.magnetUri, saveDir, flags)
                 }
                 if (rec.autoSortStatus == AutoSortStatus.SORTED || rec.autoSortStatus == AutoSortStatus.UNSORTED) {
                     sortedHashes.add(rec.infoHash)
@@ -737,9 +749,10 @@ class AndroidTorrentEngine @Inject constructor(
     }
 
     private fun findHandle(infoHash: String): TorrentHandle? {
-        if (!session.isRunning) return null
+        val mgr = sessionRef ?: return null
+        if (!mgr.isRunning) return null
         return runCatching {
-            val h = session.find(Sha1Hash.parseHex(infoHash))
+            val h = mgr.find(Sha1Hash.parseHex(infoHash))
             if (h != null && h.isValid) h else null
         }.getOrNull()
     }

@@ -25,6 +25,8 @@ import com.vela.player.data.preferences.*
 import com.vela.player.data.repository.*
 import com.vela.player.data.scanner.*
 import com.vela.player.data.tmdb.*
+import com.vela.player.data.torrent.*
+import com.vela.player.ui.downloads.*
 import com.vela.player.ui.home.*
 import com.vela.player.ui.library.*
 import com.vela.player.ui.onboarding.*
@@ -347,13 +349,28 @@ class PreviewTest {
         }
         saveBitmap(monoBmp, "kino-icon-mono")
 
-        // 4. Splash logo on #070709
+        // 4. Splash logo on #000000
         val splashBmp = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888)
         Canvas(splashBmp).apply {
-            drawColor(android.graphics.Color.parseColor("#070709"))
+            drawColor(android.graphics.Color.BLACK)
             splash.setBounds(0, 0, 216, 216)
             splash.draw(this)
         }
         saveBitmap(splashBmp, "kino-splash-logo")
+    }
+
+    @Test
+    fun downloadsScreen() {
+        val engine = AndroidTorrentEngine(c, prefs, Json { ignoreUnknownKeys = true })
+        val vm = DownloadsViewModel(engine)
+        render("downloads") {
+            DownloadsScreen(
+                incomingMagnetOrUri = null,
+                onIncomingConsumed = {},
+                onWatchFile = {},
+                bottomBarPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                viewModel = vm
+            )
+        }
     }
 }

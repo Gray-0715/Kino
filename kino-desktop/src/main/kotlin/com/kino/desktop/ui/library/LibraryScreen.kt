@@ -96,8 +96,8 @@ fun LibraryScreen(
                             onClick = { selectedTab = tab },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
                             colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                activeContainerColor = MaterialTheme.colorScheme.primary,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             icon = {},
                             label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
