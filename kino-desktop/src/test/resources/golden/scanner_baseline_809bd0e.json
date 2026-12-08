@@ -1,0 +1,214 @@
+{
+    "items": [
+        {
+            "fileName": "[SubsPlease] Sousou no Frieren - 01 (1080p) [A1B2C3D4].mkv",
+            "isSeries": true,
+            "seriesId": "series_07fa2855-9728-3f37-ade5-2a028fb3e6e1",
+            "seriesTitle": "Sousou no Frieren",
+            "season": 1,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "[SubsPlease] Sousou no Frieren - 02 (1080p) [E5F6A7B8].mkv",
+            "isSeries": true,
+            "seriesId": "series_07fa2855-9728-3f37-ade5-2a028fb3e6e1",
+            "seriesTitle": "Sousou no Frieren",
+            "season": 1,
+            "episode": 2,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Amélie.2001.1080p.BluRay.mkv",
+            "isSeries": false,
+            "seriesId": null,
+            "seriesTitle": "Amélie",
+            "season": null,
+            "episode": null,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": 2001,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Breaking.Bad.S01E01.Pilot.1080p.BluRay.x264.mkv",
+            "isSeries": true,
+            "seriesId": "series_58c55059-e6c4-308d-8a44-5593e9d69390",
+            "seriesTitle": "Breaking Bad",
+            "season": 1,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": "Pilot",
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Breaking.Bad.S01E02.Cats.in.the.Bag.1080p.mkv",
+            "isSeries": true,
+            "seriesId": "series_58c55059-e6c4-308d-8a44-5593e9d69390",
+            "seriesTitle": "Breaking Bad",
+            "season": 1,
+            "episode": 2,
+            "episodeEnd": null,
+            "episodeTitle": "Cats in the Bag",
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Breaking.Bad.S01E03-E04.Double.Feature.mkv",
+            "isSeries": true,
+            "seriesId": "series_58c55059-e6c4-308d-8a44-5593e9d69390",
+            "seriesTitle": "Breaking Bad",
+            "season": 1,
+            "episode": 3,
+            "episodeEnd": 4,
+            "episodeTitle": "Double Feature",
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Dune.Part.Two.2024.2160p.HDR10.DDP5.1.Atmos.mkv",
+            "isSeries": false,
+            "seriesId": null,
+            "seriesTitle": "Dune Part Two",
+            "season": null,
+            "episode": null,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": 2024,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Severance.S00E01.Behind.the.Scenes.mkv",
+            "isSeries": true,
+            "seriesId": "series_d82de0e5-f455-3159-9c0f-f13bca3d0ae6",
+            "seriesTitle": "Severance",
+            "season": 0,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": "Behind the Scenes",
+            "year": 2022,
+            "isSpecial": true,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Severance.S01E01.Good.News.About.Hell.2160p.WEB-DL.mkv",
+            "isSeries": true,
+            "seriesId": "series_d82de0e5-f455-3159-9c0f-f13bca3d0ae6",
+            "seriesTitle": "Severance",
+            "season": 1,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": "Good News About Hell",
+            "year": 2022,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "Severance.S02E01.Hello.Ms.Cobel.2160p.WEB-DL.mkv",
+            "isSeries": true,
+            "seriesId": "series_d82de0e5-f455-3159-9c0f-f13bca3d0ae6",
+            "seriesTitle": "Severance",
+            "season": 2,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": "Hello Ms Cobel",
+            "year": 2022,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "進撃の巨人 S01E01.mkv",
+            "isSeries": true,
+            "seriesId": "series_4248fe4c-6ba9-32ea-941d-8e7d98c81773",
+            "seriesTitle": "進撃の巨人",
+            "season": 1,
+            "episode": 1,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        },
+        {
+            "fileName": "進撃の巨人 S01E02.mkv",
+            "isSeries": true,
+            "seriesId": "series_4248fe4c-6ba9-32ea-941d-8e7d98c81773",
+            "seriesTitle": "進撃の巨人",
+            "season": 1,
+            "episode": 2,
+            "episodeEnd": null,
+            "episodeTitle": null,
+            "year": null,
+            "isSpecial": false,
+            "inferredSequence": false
+        }
+    ],
+    "seriesGroups": [
+        {
+            "seriesId": "series_07fa2855-9728-3f37-ade5-2a028fb3e6e1",
+            "title": "Sousou no Frieren",
+            "seasons": [
+                1
+            ],
+            "episodes": [
+                "S1E1|Episode 1",
+                "S1E2|Episode 2"
+            ]
+        },
+        {
+            "seriesId": "series_4248fe4c-6ba9-32ea-941d-8e7d98c81773",
+            "title": "進撃の巨人",
+            "seasons": [
+                1
+            ],
+            "episodes": [
+                "S1E1|Episode 1",
+                "S1E2|Episode 2"
+            ]
+        },
+        {
+            "seriesId": "series_58c55059-e6c4-308d-8a44-5593e9d69390",
+            "title": "Breaking Bad",
+            "seasons": [
+                1
+            ],
+            "episodes": [
+                "S1E1|Pilot",
+                "S1E2|Cats in the Bag",
+                "S1E3-E4|Double Feature"
+            ]
+        },
+        {
+            "seriesId": "series_d82de0e5-f455-3159-9c0f-f13bca3d0ae6",
+            "title": "Severance",
+            "seasons": [
+                1,
+                2,
+                0
+            ],
+            "episodes": [
+                "S1E1|Good News About Hell",
+                "S2E1|Hello Ms Cobel",
+                "Special 1|Behind the Scenes"
+            ]
+        }
+    ],
+    "movieTitles": [
+        "Amélie",
+        "Dune Part Two"
+    ]
+}

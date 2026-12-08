@@ -388,7 +388,7 @@ private fun EpisodeRowCard(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        episode.displayCode,
+                        LibraryRepository.formatSeasonEp(episode.season, episode.episode, episode.episodeEnd),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (episode.isNextToWatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.domain.model.EpisodeUiModel
 import com.vela.player.ui.components.AnimatedProgressBar
 import com.vela.player.ui.components.EditMediaMetadataSheet
@@ -585,7 +586,7 @@ private fun EpisodeRowCard(
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = episode.displayCode,
+                        text = LibraryRepository.formatSeasonEp(episode.season, episode.episode, episode.episodeEnd),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (episode.isNextToWatch) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant
