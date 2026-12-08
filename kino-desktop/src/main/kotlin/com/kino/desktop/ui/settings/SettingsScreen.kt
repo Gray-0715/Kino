@@ -401,6 +401,163 @@ fun SettingsScreen(
                 }
             }
 
+            // 7b. Downloads (BitTorrent)
+            item(key = "downloads_settings") {
+                var magnetRegistered by remember { mutableStateOf(WindowsIntegration.isTorrentHandlersRegistered()) }
+                val tCfg = settings.torrent
+                var dlLimitText by remember(tCfg.downloadLimitKbps) { mutableStateOf(tCfg.downloadLimitKbps.toString()) }
+                var ulLimitText by remember(tCfg.uploadLimitKbps) { mutableStateOf(tCfg.uploadLimitKbps.toString()) }
+                var portText by remember(tCfg.listenPort) { mutableStateOf(tCfg.listenPort.toString()) }
+
+                SettingsGroupCard(title = "Downloads (BitTorrent)", icon = Icons.Rounded.Download) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Default save folder", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                tCfg.saveFolder.ifBlank { settings.libraryFolders.firstOrNull() ?: "Videos folder" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val picked = onPickFolder()
+                                if (picked != null) {
+                                    scope.launch {
+                                        preferencesRepository.updateTorrentSettings { it.copy(saveFolder = picked.absolutePath) }
+                                    }
+                                    notify("Download folder updated")
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Change") }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Auto-sort completed downloads", style = MaterialTheme.typography.titleSmall)
+                            Text("Moves finished series/movies into your library while seeding continues", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = tCfg.autoSortOnComplete,
+                            onCheckedChange = { checked ->
+                                scope.launch { preferencesRepository.updateTorrentSettings { it.copy(autoSortOnComplete = checked) } }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = dlLimitText,
+                            onValueChange = { v ->
+                                dlLimitText = v.filter { it.isDigit() }
+                                val kb = dlLimitText.toIntOrNull() ?: 0
+                                scope.launch { preferencesRepository.updateTorrentSettings { it.copy(downloadLimitKbps = kb) } }
+                            },
+                            label = { Text("Download limit (KB/s, 0=∞)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = ulLimitText,
+                            onValueChange = { v ->
+                                ulLimitText = v.filter { it.isDigit() }
+                                val kb = ulLimitText.toIntOrNull() ?: 0
+                                scope.launch { preferencesRepository.updateTorrentSettings { it.copy(uploadLimitKbps = kb) } }
+                            },
+                            label = { Text("Upload limit (KB/s, 0=∞)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { v ->
+                                portText = v.filter { it.isDigit() }
+                                val p = portText.toIntOrNull()
+                                if (p != null && p in 1024..65535) {
+                                    scope.launch { preferencesRepository.updateTorrentSettings { it.copy(listenPort = p) } }
+                                }
+                            },
+                            label = { Text("Listen port") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.width(120.dp)
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Max active downloads: ${tCfg.maxActiveDownloads}", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(1, 2, 3, 5, 8).forEach { n ->
+                                FilterChip(
+                                    selected = tCfg.maxActiveDownloads == n,
+                                    onClick = { scope.launch { preferencesRepository.updateTorrentSettings { it.copy(maxActiveDownloads = n) } } },
+                                    label = { Text("$n") }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Stop seeding at ratio", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0f to "Unlimited", 0.5f to "0.5", 1.0f to "1.0", 2.0f to "2.0").forEach { (r, label) ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(tCfg.stopSeedRatio - r) < 0.05f,
+                                    onClick = { scope.launch { preferencesRepository.updateTorrentSettings { it.copy(stopSeedRatio = r) } } },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("magnet: & .torrent handler (HKCU)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (magnetRegistered) "Registered in Windows Default Apps (per-user, no admin)"
+                                else "Register Kino capabilities, then pick Kino in Windows Default Apps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val res = if (magnetRegistered) WindowsIntegration.unregisterTorrentHandlers() else WindowsIntegration.registerTorrentHandlers()
+                                    res.onSuccess { msg ->
+                                        magnetRegistered = WindowsIntegration.isTorrentHandlersRegistered()
+                                        notify(msg)
+                                    }.onFailure { notify(it.message ?: "Failed") }
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text(if (magnetRegistered) "Unregister" else "Register") }
+                            Button(
+                                onClick = {
+                                    WindowsIntegration.openTorrentDefaultAppsSettings()
+                                        .onSuccess { msg ->
+                                            magnetRegistered = WindowsIntegration.isTorrentHandlersRegistered()
+                                            notify(msg)
+                                        }
+                                        .onFailure { notify(it.message ?: "Failed") }
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Default Apps") }
+                        }
+                    }
+                }
+            }
+
             // 8. About
             item(key = "about") {
                 SettingsGroupCard(title = "About", icon = Icons.Rounded.Info) {
@@ -410,7 +567,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Kino 1.0.0 (Windows x64)", style = MaterialTheme.typography.titleMedium)
+                            Text("Kino 1.1.0 (Windows x64)", style = MaterialTheme.typography.titleMedium)
                             Text("Offline local video player · Zero ads, zero tracking", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Licenses", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)

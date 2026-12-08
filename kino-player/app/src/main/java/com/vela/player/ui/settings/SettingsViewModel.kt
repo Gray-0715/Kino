@@ -15,6 +15,7 @@ import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.data.scanner.BackupManager
 import com.vela.player.data.scanner.LibraryScanner
 import com.vela.player.data.tmdb.TmdbMetadataFetcher
+import com.vela.player.data.torrent.TorrentSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +129,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateGestures(transform: (GestureSettings) -> GestureSettings) {
         viewModelScope.launch { preferencesRepository.updateGestures(transform) }
+    }
+
+    fun updateTorrentSettings(transform: (TorrentSettings) -> TorrentSettings) {
+        viewModelScope.launch { preferencesRepository.updateTorrentSettings(transform) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

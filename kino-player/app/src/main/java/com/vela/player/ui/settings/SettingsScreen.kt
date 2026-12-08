@@ -534,6 +534,110 @@ fun SettingsScreen(
                 }
             }
 
+            // 6b. Downloads (BitTorrent)
+            item(key = "downloads_settings") {
+                val tCfg = settings.torrent
+                var saveFolderText by remember(tCfg.saveFolder) { mutableStateOf(tCfg.saveFolder) }
+                var dlLimitText by remember(tCfg.downloadLimitKbps) { mutableStateOf(tCfg.downloadLimitKbps.toString()) }
+                var ulLimitText by remember(tCfg.uploadLimitKbps) { mutableStateOf(tCfg.uploadLimitKbps.toString()) }
+                var portText by remember(tCfg.listenPort) { mutableStateOf(tCfg.listenPort.toString()) }
+
+                SettingsGroupCard(title = "Downloads (BitTorrent)", icon = Icons.Rounded.CloudDownload) {
+                    OutlinedTextField(
+                        value = saveFolderText,
+                        onValueChange = {
+                            saveFolderText = it
+                            viewModel.updateTorrentSettings { cfg -> cfg.copy(saveFolder = it) }
+                        },
+                        label = { Text("Save folder (blank = library root)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    SettingsToggleRow(
+                        title = "Auto-sort completed downloads",
+                        subtitle = "Moves finished shows/movies into Series/ or Movies/ while seeding",
+                        checked = tCfg.autoSortOnComplete,
+                        onCheckedChange = { checked ->
+                            viewModel.updateTorrentSettings { it.copy(autoSortOnComplete = checked) }
+                        }
+                    )
+
+                    SettingsToggleRow(
+                        title = "Wi-Fi only",
+                        subtitle = "Automatically pauses downloads on mobile data",
+                        checked = tCfg.wifiOnly,
+                        onCheckedChange = { checked ->
+                            viewModel.updateTorrentSettings { it.copy(wifiOnly = checked) }
+                        }
+                    )
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = dlLimitText,
+                            onValueChange = { v ->
+                                dlLimitText = v.filter { it.isDigit() }
+                                val kb = dlLimitText.toIntOrNull() ?: 0
+                                viewModel.updateTorrentSettings { it.copy(downloadLimitKbps = kb) }
+                            },
+                            label = { Text("DL KB/s (0=∞)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = ulLimitText,
+                            onValueChange = { v ->
+                                ulLimitText = v.filter { it.isDigit() }
+                                val kb = ulLimitText.toIntOrNull() ?: 0
+                                viewModel.updateTorrentSettings { it.copy(uploadLimitKbps = kb) }
+                            },
+                            label = { Text("UL KB/s (0=∞)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { v ->
+                                portText = v.filter { it.isDigit() }
+                                val p = portText.toIntOrNull()
+                                if (p != null && p in 1024..65535) {
+                                    viewModel.updateTorrentSettings { it.copy(listenPort = p) }
+                                }
+                            },
+                            label = { Text("Port") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.width(92.dp)
+                        )
+                    }
+
+                    Text("Max active downloads: ${tCfg.maxActiveDownloads}", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 2, 3, 5).forEach { n ->
+                            FilterChip(
+                                selected = tCfg.maxActiveDownloads == n,
+                                onClick = { viewModel.updateTorrentSettings { it.copy(maxActiveDownloads = n) } },
+                                label = { Text("$n") }
+                            )
+                        }
+                    }
+
+                    Text("Stop seeding at ratio", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0f to "∞", 0.5f to "0.5", 1.0f to "1.0", 2.0f to "2.0").forEach { (r, label) ->
+                            FilterChip(
+                                selected = kotlin.math.abs(tCfg.stopSeedRatio - r) < 0.05f,
+                                onClick = { viewModel.updateTorrentSettings { it.copy(stopSeedRatio = r) } },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // 7. About
             item(key = "about") {
                 SettingsGroupCard(title = "About", icon = Icons.Rounded.Info) {

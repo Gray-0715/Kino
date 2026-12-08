@@ -42,6 +42,8 @@ object AppPaths {
     val postersDir: File get() = File(dataDir, "posters").apply { mkdirs() }
     val tmdbCacheDir: File get() = File(dataDir, "tmdb_cache").apply { mkdirs() }
     val cacheDir: File get() = File(dataDir, "cache").apply { mkdirs() }
+    val torrentsDir: File get() = File(dataDir, "torrents").apply { mkdirs() }
+    val torrentsManifestFile: File get() = File(torrentsDir, "torrents.json")
 
     val documentsBackupDir: File
         get() {

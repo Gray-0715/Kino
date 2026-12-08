@@ -28,6 +28,10 @@
 -keep class androidx.media3.** { *; }
 
 
+# Keep libtorrent4j SWIG JNI classes & native callbacks
+-keep class org.libtorrent4j.** { *; }
+-dontwarn org.libtorrent4j.**
+
 # Keep Room entities & DAOs
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**

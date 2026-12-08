@@ -13,6 +13,7 @@ import com.vela.player.ui.components.LocalSharedTransitionScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -44,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.vela.player.data.preferences.UserPreferencesRepository
 import com.vela.player.data.preferences.UserSettings
+import com.vela.player.ui.downloads.DownloadsScreen
 import com.vela.player.ui.home.HomeScreen
 import com.vela.player.ui.library.LibraryScreen
 import com.vela.player.ui.onboarding.OnboardingScreen
@@ -56,6 +58,7 @@ object VelaRoutes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val LIBRARY = "library"
+    const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val SERIES = "series/{seriesId}"
     const val PLAYER_FP = "player/fp/{fingerprint}?restart={restart}"
@@ -70,6 +73,8 @@ object VelaRoutes {
 sealed interface DeepLinkRequest {
     data class ResumeFingerprint(val fingerprint: String) : DeepLinkRequest
     data class OpenExternalUri(val uri: Uri) : DeepLinkRequest
+    data class OpenTorrent(val magnetOrUri: String) : DeepLinkRequest
+    data object OpenDownloadsTab : DeepLinkRequest
 }
 
 private data class BottomNavTab(
@@ -113,7 +118,9 @@ fun VelaApp(
             onPlayerVisibilityChanged(isPlayerActive)
         }
 
-        // Dispatch deep links (Open with, dynamic shortcut, widget tap, or auto-open last video)
+        var pendingTorrentPayload by remember { mutableStateOf<String?>(null) }
+
+        // Dispatch deep links (Open with, magnet/.torrent, dynamic shortcut, widget tap, or auto-open last video)
         LaunchedEffect(pendingDeepLink) {
             val req = pendingDeepLink ?: return@LaunchedEffect
             if (navController.currentDestination?.route?.startsWith("player/") == true) navController.popBackStack()
@@ -128,6 +135,21 @@ fun VelaApp(
                         launchSingleTop = true
                     }
                 }
+                is DeepLinkRequest.OpenTorrent -> {
+                    pendingTorrentPayload = req.magnetOrUri
+                    navController.navigate(VelaRoutes.DOWNLOADS) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+                DeepLinkRequest.OpenDownloadsTab -> {
+                    navController.navigate(VelaRoutes.DOWNLOADS) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
             }
             onDeepLinkConsumed()
         }
@@ -136,10 +158,11 @@ fun VelaApp(
             listOf(
                 BottomNavTab(VelaRoutes.HOME, "Home", Icons.Rounded.Home),
                 BottomNavTab(VelaRoutes.LIBRARY, "Library", Icons.Rounded.VideoLibrary),
+                BottomNavTab(VelaRoutes.DOWNLOADS, "Downloads", Icons.Rounded.Download),
                 BottomNavTab(VelaRoutes.SETTINGS, "Settings", Icons.Rounded.Settings)
             )
         }
-        val showBottomBar = currentRoute in setOf(VelaRoutes.HOME, VelaRoutes.LIBRARY, VelaRoutes.SETTINGS)
+        val showBottomBar = currentRoute in setOf(VelaRoutes.HOME, VelaRoutes.LIBRARY, VelaRoutes.DOWNLOADS, VelaRoutes.SETTINGS)
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -227,6 +250,17 @@ fun VelaApp(
                                     bottomBarPadding = innerPadding
                                 )
                             }
+                        }
+
+                        composable(VelaRoutes.DOWNLOADS) {
+                            DownloadsScreen(
+                                incomingMagnetOrUri = pendingTorrentPayload,
+                                onIncomingConsumed = { pendingTorrentPayload = null },
+                                onWatchFile = { uri ->
+                                    navController.navigate(VelaRoutes.playerExternalUri(uri))
+                                },
+                                bottomBarPadding = innerPadding
+                            )
                         }
 
                         composable(VelaRoutes.SETTINGS) {

@@ -31,14 +31,17 @@ import com.kino.desktop.data.scanner.FolderWatcher
 import com.kino.desktop.data.scanner.LibraryScanner
 import com.kino.desktop.data.scanner.ThumbnailGenerator
 import com.kino.desktop.data.tmdb.TmdbMetadataFetcher
+import com.kino.desktop.data.torrent.DesktopTorrentEngine
 import com.kino.desktop.domain.model.HomeLibraryData
 import com.kino.desktop.domain.parser.FilenameParser
+import com.kino.desktop.platform.KinoSystemTray
 import com.kino.desktop.platform.SingleInstanceBridge
 import com.kino.desktop.platform.WindowsIntegration
 import com.kino.desktop.platform.WindowsMediaKeyListener
 import com.kino.desktop.playback.MpvPlayerController
 import com.kino.desktop.playback.SkikoGlBridge
 import com.kino.desktop.playback.SkikoGlHandles
+import com.kino.desktop.ui.downloads.DownloadsScreen
 import com.kino.desktop.ui.home.HomeScreen
 import com.kino.desktop.ui.library.LibraryScreen
 import com.kino.desktop.ui.library.LibraryTab
@@ -62,14 +65,22 @@ private sealed interface DesktopRoute {
     data object Onboarding : DesktopRoute
     data object Home : DesktopRoute
     data class Library(val initialTab: LibraryTab = LibraryTab.SERIES) : DesktopRoute
+    data object Downloads : DesktopRoute
     data object Settings : DesktopRoute
     data class Series(val seriesId: String) : DesktopRoute
     data class Player(val fingerprint: String? = null, val file: File? = null, val files: List<File> = emptyList(), val restart: Boolean = false) : DesktopRoute
 }
 
-private fun parseCliArgs(args: Array<String>): Pair<String?, List<File>> {
+private data class ParsedCliArgs(
+    val resumeFingerprint: String? = null,
+    val openFiles: List<File> = emptyList(),
+    val torrentInput: String? = null
+)
+
+private fun parseCliArgs(args: Array<String>): ParsedCliArgs {
     var resumeFp: String? = null
     val openFiles = mutableListOf<File>()
+    var torrentInput: String? = null
     var i = 0
     while (i < args.size) {
         when (args[i]) {
@@ -80,15 +91,26 @@ private fun parseCliArgs(args: Array<String>): Pair<String?, List<File>> {
             "--qa-screenshots", "--qa-video" -> i += 2
             "--software-render", "--smoke-test" -> i++
             else -> {
-                if (!args[i].startsWith("--")) {
-                    val f = File(args[i])
-                    if (f.isFile) openFiles.add(f)
+                val arg = args[i]
+                if (!arg.startsWith("--")) {
+                    if (arg.startsWith("magnet:?", ignoreCase = true)) {
+                        torrentInput = arg
+                    } else {
+                        val f = File(arg)
+                        if (f.isFile) {
+                            if (f.extension.equals("torrent", ignoreCase = true)) {
+                                torrentInput = f.absolutePath
+                            } else {
+                                openFiles.add(f)
+                            }
+                        }
+                    }
                 }
                 i++
             }
         }
     }
-    return resumeFp to openFiles
+    return ParsedCliArgs(resumeFingerprint = resumeFp, openFiles = openFiles, torrentInput = torrentInput)
 }
 
 private object StartupRenderGuard {
@@ -159,12 +181,16 @@ fun main(args: Array<String>) {
     val qaScreenshotsDir = parseArgValue(args, "--qa-screenshots")?.let { File(it) }
     val qaVideoPath = parseArgValue(args, "--qa-video")?.let { File(it) }
     val smokeTestMode = args.contains("--smoke-test")
-    val (cliResumeFp, cliOpenFiles) = parseCliArgs(args)
+    val parsedCli = parseCliArgs(args)
+    val cliResumeFp = parsedCli.resumeFingerprint
+    val cliOpenFiles = parsedCli.openFiles
+    val cliTorrentInput = parsedCli.torrentInput
 
     // Single-instance handoff (skip during QA/smoke harness runs)
     val ipc = SingleInstanceBridge()
     if (qaScreenshotsDir == null && !smokeTestMode) {
         val handoffMsg = when {
+            cliTorrentInput != null -> "TORRENT:$cliTorrentInput"
             cliOpenFiles.size > 1 -> "FILES:${cliOpenFiles.joinToString("\t") { it.absolutePath }}"
             cliOpenFiles.size == 1 -> "FILE:${cliOpenFiles.first().absolutePath}"
             cliResumeFp != null -> "RESUME:$cliResumeFp"
@@ -183,6 +209,11 @@ fun main(args: Array<String>) {
     val backupManager = BackupManager(database)
     val tmdbFetcher = TmdbMetadataFetcher(database, preferences)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val torrentEngine = DesktopTorrentEngine(
+        preferencesRepository = preferences,
+        appScope = appScope,
+        onLibraryNeedsScan = { appScope.launch { scanner.scanLibrary(generateThumbnails = true) } }
+    )
 
     val initialSettings = preferences.current()
     val initialWindowState = clampBoundsToMonitors(initialSettings.windowBounds)
@@ -198,11 +229,16 @@ fun main(args: Array<String>) {
         val homeData by repository.homeLibraryFlow.collectAsState(initial = HomeLibraryData())
         val folders by remember { repository.observeFolders() }.collectAsState(initial = emptyList())
         val scanStatus by scanner.scanStatus.collectAsState()
+        val torrentStats by torrentEngine.stats.collectAsState()
 
         var isLoading by remember { mutableStateOf(true) }
+        var pendingTorrentInput by remember { mutableStateOf(cliTorrentInput) }
+        var isHiddenInTray by remember { mutableStateOf(false) }
+        var showActiveDownloadsCloseDialog by remember { mutableStateOf(false) }
         var route by remember {
             mutableStateOf<DesktopRoute>(
                 when {
+                    cliTorrentInput != null -> DesktopRoute.Downloads
                     cliOpenFiles.size > 1 -> DesktopRoute.Player(files = cliOpenFiles)
                     cliOpenFiles.size == 1 -> DesktopRoute.Player(file = cliOpenFiles.first())
                     cliResumeFp != null -> DesktopRoute.Player(fingerprint = cliResumeFp)
@@ -317,8 +353,13 @@ fun main(args: Array<String>) {
             }
         }
 
-        fun shutdownApp() {
+        var systemTrayRef by remember { mutableStateOf<KinoSystemTray?>(null) }
+
+        fun shutdownApp(pauseTorrentsFirst: Boolean = false) {
             if (!shutdownInitiated.compareAndSet(false, true)) return
+            showActiveDownloadsCloseDialog = false
+            isHiddenInTray = false
+            systemTrayRef?.hide()
             val w = awtWindowRef
             val bounds = if (w != null && !isMiniPlayer && !isFullscreen) {
                 WindowBounds(
@@ -333,6 +374,8 @@ fun main(args: Array<String>) {
 
             CoroutineScope(Dispatchers.Default).launch {
                 runCatching { bounds?.let { preferences.setWindowBounds(it) } }
+                runCatching { if (pauseTorrentsFirst) torrentEngine.pauseAll() }
+                runCatching { torrentEngine.shutdownBlocking() }
                 runCatching { folderWatcher.stop() }
                 runCatching { mediaKeyListener.stop() }
                 runCatching { ipc.close() }
@@ -350,6 +393,27 @@ fun main(args: Array<String>) {
                 SwingUtilities.invokeLater { exitApplication() }
             }
         }
+
+        val systemTray = remember {
+            KinoSystemTray(
+                onRestore = {
+                    SwingUtilities.invokeLater {
+                        isHiddenInTray = false
+                        systemTrayRef?.hide()
+                        awtWindowRef?.let { w ->
+                            w.isVisible = true
+                            if (w.extendedState and java.awt.Frame.ICONIFIED != 0) w.extendedState = java.awt.Frame.NORMAL
+                            w.toFront()
+                            w.requestFocus()
+                        }
+                    }
+                },
+                onQuit = {
+                    SwingUtilities.invokeLater { shutdownApp(pauseTorrentsFirst = true) }
+                }
+            )
+        }
+        LaunchedEffect(systemTray) { systemTrayRef = systemTray }
 
         // Keep Windows Jump List updated with latest Continue Watching items (including clearing when empty)
         LaunchedEffect(homeData.heroContinue, homeData.continueRow) {
@@ -383,14 +447,28 @@ fun main(args: Array<String>) {
             println("[Kino] Window mounted in ${coldMs}ms (portable=${AppPaths.isPortable}, swRender=$softwareRenderMode, dataDir=${AppPaths.dataDir})")
 
             if (qaScreenshotsDir == null && !smokeTestMode) {
+                torrentEngine.startAsync()
                 ipc.startServer { msg ->
                     SwingUtilities.invokeLater {
+                        if (isHiddenInTray) {
+                            isHiddenInTray = false
+                            systemTray.hide()
+                        }
                         awtWindowRef?.let { w ->
+                            w.isVisible = true
                             if (w.extendedState and java.awt.Frame.ICONIFIED != 0) w.extendedState = java.awt.Frame.NORMAL
                             w.toFront()
                             w.requestFocus()
                         }
                         when {
+                            msg.startsWith("TORRENT:") -> {
+                                val payload = msg.removePrefix("TORRENT:").trim()
+                                if (payload.isNotBlank()) {
+                                    pendingTorrentInput = payload
+                                    backStack.clear()
+                                    route = DesktopRoute.Downloads
+                                }
+                            }
                             msg.startsWith("FILES:") -> {
                                 val files = msg.removePrefix("FILES:").split("\t").map { File(it) }.filter { it.isFile }
                                 if (files.isNotEmpty()) navigateTo(DesktopRoute.Player(files = files))
@@ -438,7 +516,14 @@ fun main(args: Array<String>) {
         }
 
         Window(
-            onCloseRequest = { shutdownApp() },
+            onCloseRequest = {
+                if (torrentStats.activeCount > 0 && qaScreenshotsDir == null && !smokeTestMode) {
+                    showActiveDownloadsCloseDialog = true
+                } else {
+                    shutdownApp()
+                }
+            },
+            visible = !isHiddenInTray,
             title = if (route is DesktopRoute.Player) {
                 val h = playerController.uiState.value.titleHeader
                 if (h.isNotBlank()) "$h — Kino" else "Kino"
@@ -505,11 +590,20 @@ fun main(args: Array<String>) {
                     delay(50)
                 }
                 WindowsIntegration.installDragAndDrop(window) { dropped ->
+                    val droppedTorrents = dropped.filter { it.isFile && it.extension.equals("torrent", ignoreCase = true) }
                     val droppedVideos = dropped.filter { it.isFile && FilenameParser.isVideoFile(it.name) }
                     val droppedSubs = dropped.filter {
                         it.isFile && com.kino.desktop.data.scanner.SubtitleLocator.isSubtitleFile(it.name)
                     }
                     val droppedDirs = dropped.filter { it.isDirectory }
+                    if (droppedTorrents.isNotEmpty()) {
+                        SwingUtilities.invokeLater {
+                            pendingTorrentInput = droppedTorrents.first().absolutePath
+                            backStack.clear()
+                            route = DesktopRoute.Downloads
+                        }
+                        return@installDragAndDrop
+                    }
                     if (droppedDirs.isNotEmpty()) {
                         appScope.launch {
                             droppedDirs.forEach { preferences.addLibraryFolder(it.absolutePath) }
@@ -587,7 +681,7 @@ fun main(args: Array<String>) {
                 dynamicColor = settings.dynamicColor,
                 accentPreset = settings.accentPreset
             ) {
-                val showRail = route is DesktopRoute.Home || route is DesktopRoute.Library || route is DesktopRoute.Settings || route is DesktopRoute.Series
+                val showRail = route is DesktopRoute.Home || route is DesktopRoute.Library || route is DesktopRoute.Downloads || route is DesktopRoute.Settings || route is DesktopRoute.Series
 
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -596,8 +690,10 @@ fun main(args: Array<String>) {
                                 currentRoute = route,
                                 iconBitmap = iconBitmap,
                                 isScanning = scanStatus.isScanning,
+                                activeDownloadCount = torrentStats.activeCount,
                                 onSelectHome = { backStack.clear(); route = DesktopRoute.Home },
                                 onSelectLibrary = { backStack.clear(); route = DesktopRoute.Library() },
+                                onSelectDownloads = { backStack.clear(); route = DesktopRoute.Downloads },
                                 onSelectSettings = { backStack.clear(); route = DesktopRoute.Settings },
                                 onOpenFile = {
                                     val picked = WindowsIntegration.pickFile(
@@ -656,6 +752,21 @@ fun main(args: Array<String>) {
                                         onPickImageFile = { WindowsIntegration.pickFile(awtWindowRef, "Choose custom cover", setOf("jpg", "jpeg", "png", "webp")) }
                                     )
 
+                                    is DesktopRoute.Downloads -> DownloadsScreen(
+                                        engine = torrentEngine,
+                                        incomingTorrentInput = pendingTorrentInput,
+                                        onIncomingConsumed = { pendingTorrentInput = null },
+                                        onPickTorrentFile = {
+                                            WindowsIntegration.pickFile(awtWindowRef, "Choose .torrent file", setOf("torrent"))
+                                        },
+                                        onPickDestinationFolder = {
+                                            WindowsIntegration.pickFolder(awtWindowRef, "Choose download destination")
+                                        },
+                                        onWatchFile = { file ->
+                                            navigateTo(DesktopRoute.Player(file = file))
+                                        }
+                                    )
+
                                     is DesktopRoute.Settings -> SettingsScreen(
                                         preferencesRepository = preferences,
                                         repository = repository,
@@ -685,6 +796,43 @@ fun main(args: Array<String>) {
                                 }
                             }
                         }
+                    }
+
+                    if (showActiveDownloadsCloseDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showActiveDownloadsCloseDialog = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            title = { Text("Active downloads running") },
+                            text = {
+                                Text(
+                                    "${torrentStats.activeCount} download(s) are currently active. Keep Kino running in the Windows system tray, or pause downloads and quit?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showActiveDownloadsCloseDialog = false
+                                        if (systemTray.show("Kino — ${torrentStats.activeCount} active download(s)")) {
+                                            isHiddenInTray = true
+                                        } else {
+                                            shutdownApp(pauseTorrentsFirst = true)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("Keep in tray") }
+                            },
+                            dismissButton = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { showActiveDownloadsCloseDialog = false }) { Text("Cancel") }
+                                    OutlinedButton(
+                                        onClick = { shutdownApp(pauseTorrentsFirst = true) },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) { Text("Pause & quit") }
+                                }
+                            }
+                        )
                     }
 
                     // Dedicated GL-thread teardown pass when closing from any route
@@ -738,8 +886,10 @@ private fun KinoNavigationRail(
     currentRoute: DesktopRoute,
     iconBitmap: androidx.compose.ui.graphics.ImageBitmap?,
     isScanning: Boolean,
+    activeDownloadCount: Int,
     onSelectHome: () -> Unit,
     onSelectLibrary: () -> Unit,
+    onSelectDownloads: () -> Unit,
     onSelectSettings: () -> Unit,
     onOpenFile: () -> Unit
 ) {
@@ -782,6 +932,21 @@ private fun KinoNavigationRail(
             onClick = onSelectLibrary,
             icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Library") },
             label = { Text("Library") },
+            colors = navColors
+        )
+        NavigationRailItem(
+            selected = currentRoute is DesktopRoute.Downloads,
+            onClick = onSelectDownloads,
+            icon = {
+                if (activeDownloadCount > 0) {
+                    BadgedBox(badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("$activeDownloadCount") } }) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Downloads")
+                    }
+                } else {
+                    Icon(Icons.Rounded.Download, contentDescription = "Downloads")
+                }
+            },
+            label = { Text("Downloads") },
             colors = navColors
         )
         NavigationRailItem(

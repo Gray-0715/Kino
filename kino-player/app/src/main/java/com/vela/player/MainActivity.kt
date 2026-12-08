@@ -20,6 +20,7 @@ import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.data.scanner.LibraryScanWorker
 import com.vela.player.data.scanner.MediaStoreScanObserver
 import com.vela.player.data.scanner.PeriodicBackupWorker
+import com.vela.player.data.torrent.TorrentForegroundService
 import com.vela.player.playback.DynamicShortcutUpdater
 import com.vela.player.playback.VelaPlayerManager
 import com.vela.player.ui.navigation.DeepLinkRequest
@@ -106,13 +107,31 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            TorrentForegroundService.ACTION_OPEN_DOWNLOADS -> {
+                pendingDeepLink = DeepLinkRequest.OpenDownloadsTab
+            }
             Intent.ACTION_VIEW -> {
                 val dataUri = intent.data ?: return
-                if (dataUri.scheme !in setOf("content", "file")) return
-                if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
-                    runCatching { contentResolver.takePersistableUriPermission(dataUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                val scheme = dataUri.scheme?.lowercase()
+                val mime = intent.type?.lowercase()
+                val pathLower = dataUri.toString().lowercase()
+                when {
+                    scheme == "magnet" -> {
+                        pendingDeepLink = DeepLinkRequest.OpenTorrent(dataUri.toString())
+                    }
+                    mime == "application/x-bittorrent" || pathLower.endsWith(".torrent") -> {
+                        if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+                            runCatching { contentResolver.takePersistableUriPermission(dataUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        }
+                        pendingDeepLink = DeepLinkRequest.OpenTorrent(dataUri.toString())
+                    }
+                    scheme in setOf("content", "file") -> {
+                        if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+                            runCatching { contentResolver.takePersistableUriPermission(dataUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        }
+                        pendingDeepLink = DeepLinkRequest.OpenExternalUri(dataUri)
+                    }
                 }
-                pendingDeepLink = DeepLinkRequest.OpenExternalUri(dataUri)
             }
             DynamicShortcutUpdater.ACTION_RESUME_SHORTCUT,
             ACTION_RESUME_WIDGET -> {

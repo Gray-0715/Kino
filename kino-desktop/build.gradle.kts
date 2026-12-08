@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.kino.desktop"
-version = "1.0.0"
+version = "1.1.0"
 
 // Keep build directory outside OneDrive to avoid file-lock and sync thrashing.
 val externalBuildRoot = System.getenv("LOCALAPPDATA")
@@ -31,6 +31,8 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1")
     implementation("net.java.dev.jna:jna-platform:5.19.1")
     implementation("com.github.albfernandez:juniversalchardet:2.5.2")
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
+    implementation("org.libtorrent4j:libtorrent4j-windows:2.1.0-39")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
@@ -53,7 +55,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Kino"
-            packageVersion = "1.0.0"
+            packageVersion = "1.1.0"
             description = "Kino — Offline Video Player"
             vendor = "Kino"
             copyright = "GPLv3"

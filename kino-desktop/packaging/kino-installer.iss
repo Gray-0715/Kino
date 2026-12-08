@@ -1,6 +1,6 @@
 ; Kino Desktop — Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kino"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Kino"
 #define MyAppExeName "Kino.exe"
 
@@ -32,6 +32,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
 Name: "openwith"; Description: "Add ""Open with Kino"" to File Explorer right-click menu (keeps your current default player)"; GroupDescription: "Windows integration:"
+Name: "torrenthandler"; Description: "Register Kino as a magnet: and .torrent handler in Windows Default Apps (per-user)"; GroupDescription: "Windows integration:"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -67,6 +68,21 @@ Root: HKCU; Subkey: "Software\Classes\.ogv\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: string; ValueName: "Kino.VideoFile"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\.rmvb\OpenWithProgids"; ValueType: string; ValueName: "Kino.VideoFile"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\.divx\OpenWithProgids"; ValueType: string; ValueName: "Kino.VideoFile"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
+
+; Optional HKCU magnet: and .torrent handler registration via RegisteredApplications Capabilities (never touches UserChoice)
+Root: HKCU; Subkey: "Software\Classes\Kino.Magnet"; ValueType: string; ValueName: ""; ValueData: "URL:Magnet Protocol"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Magnet"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Magnet\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Magnet\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Torrent"; ValueType: string; ValueName: ""; ValueData: "BitTorrent File"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Torrent\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\Kino.Torrent\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "Kino.Torrent"; ValueData: ""; Flags: uninsdeletevalue; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Kino\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Kino"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Kino\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Offline media player with built-in BitTorrent downloads"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Kino\Capabilities\URLAssociations"; ValueType: string; ValueName: "magnet"; ValueData: "Kino.Magnet"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\Kino\Capabilities\FileAssociations"; ValueType: string; ValueName: ".torrent"; ValueData: "Kino.Torrent"; Flags: uninsdeletekey; Tasks: torrenthandler
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Kino"; ValueData: "Software\Kino\Capabilities"; Flags: uninsdeletevalue; Tasks: torrenthandler
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent

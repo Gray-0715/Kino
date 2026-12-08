@@ -1,6 +1,7 @@
 package com.kino.desktop.data.preferences
 
 import com.kino.desktop.data.local.AppPaths
+import com.kino.desktop.data.torrent.TorrentSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,7 +79,8 @@ data class UserSettings(
     val tmdbApiKey: String = "",
     val autoBackupToDocuments: Boolean = false,
     val thumbnailCacheVersion: Int = 1,
-    val windowBounds: WindowBounds = WindowBounds()
+    val windowBounds: WindowBounds = WindowBounds(),
+    val torrent: TorrentSettings = TorrentSettings()
 )
 
 class UserPreferencesRepository(
@@ -158,4 +160,17 @@ class UserPreferencesRepository(
     suspend fun getThumbnailCacheVersion(): Int = _settings.value.thumbnailCacheVersion
     suspend fun setThumbnailCacheVersion(version: Int) = update { it.copy(thumbnailCacheVersion = version) }
     suspend fun setWindowBounds(bounds: WindowBounds) = update { it.copy(windowBounds = bounds) }
+
+    suspend fun updateTorrentSettings(transform: (TorrentSettings) -> TorrentSettings) = update { s ->
+        val t = transform(s.torrent)
+        s.copy(
+            torrent = t.copy(
+                downloadLimitKbps = t.downloadLimitKbps.coerceAtLeast(0),
+                uploadLimitKbps = t.uploadLimitKbps.coerceAtLeast(0),
+                maxActiveDownloads = t.maxActiveDownloads.coerceIn(1, 20),
+                stopSeedRatio = t.stopSeedRatio.coerceIn(0f, 50f),
+                listenPort = t.listenPort.coerceIn(1024, 65535)
+            )
+        )
+    }
 }

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vela.player.data.torrent.TorrentSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -60,7 +61,8 @@ data class UserSettings(
     val dynamicColor: Boolean = false,
     val tmdbEnabled: Boolean = false,
     val tmdbApiKey: String = "",
-    val autoBackupToDocuments: Boolean = false
+    val autoBackupToDocuments: Boolean = false,
+    val torrent: TorrentSettings = TorrentSettings()
 )
 
 fun defaultLibraryFolders(): Set<String> {
@@ -112,6 +114,16 @@ class UserPreferencesRepository @Inject constructor(
         val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
         val AUTO_BACKUP_DOCS = booleanPreferencesKey("auto_backup_docs")
         val THUMBNAIL_CACHE_VERSION = intPreferencesKey("thumbnail_cache_version")
+
+        // Torrent settings
+        val TORRENT_SAVE_FOLDER = stringPreferencesKey("torrent_save_folder")
+        val TORRENT_AUTO_SORT = booleanPreferencesKey("torrent_auto_sort")
+        val TORRENT_DL_LIMIT_KBPS = intPreferencesKey("torrent_dl_limit_kbps")
+        val TORRENT_UL_LIMIT_KBPS = intPreferencesKey("torrent_ul_limit_kbps")
+        val TORRENT_MAX_ACTIVE = intPreferencesKey("torrent_max_active")
+        val TORRENT_STOP_RATIO_HUNDREDTHS = intPreferencesKey("torrent_stop_ratio_hundredths")
+        val TORRENT_WIFI_ONLY = booleanPreferencesKey("torrent_wifi_only")
+        val TORRENT_LISTEN_PORT = intPreferencesKey("torrent_listen_port")
     }
 
     val settingsFlow: Flow<UserSettings> = context.velaDataStore.data.map { prefs ->
@@ -150,7 +162,17 @@ class UserPreferencesRepository @Inject constructor(
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             tmdbEnabled = prefs[Keys.TMDB_ENABLED] ?: false,
             tmdbApiKey = prefs[Keys.TMDB_API_KEY] ?: "",
-            autoBackupToDocuments = prefs[Keys.AUTO_BACKUP_DOCS] ?: false
+            autoBackupToDocuments = prefs[Keys.AUTO_BACKUP_DOCS] ?: false,
+            torrent = TorrentSettings(
+                saveFolder = prefs[Keys.TORRENT_SAVE_FOLDER] ?: "",
+                autoSortOnComplete = prefs[Keys.TORRENT_AUTO_SORT] ?: true,
+                downloadLimitKbps = prefs[Keys.TORRENT_DL_LIMIT_KBPS] ?: 0,
+                uploadLimitKbps = prefs[Keys.TORRENT_UL_LIMIT_KBPS] ?: 0,
+                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 3,
+                stopSeedRatio = (prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] ?: 100) / 100f,
+                wifiOnly = prefs[Keys.TORRENT_WIFI_ONLY] ?: true,
+                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 6881
+            )
         )
     }
 
@@ -289,5 +311,29 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setThumbnailCacheVersion(version: Int) {
         context.velaDataStore.edit { it[Keys.THUMBNAIL_CACHE_VERSION] = version }
+    }
+
+    suspend fun updateTorrentSettings(transform: (TorrentSettings) -> TorrentSettings) {
+        context.velaDataStore.edit { prefs ->
+            val current = TorrentSettings(
+                saveFolder = prefs[Keys.TORRENT_SAVE_FOLDER] ?: "",
+                autoSortOnComplete = prefs[Keys.TORRENT_AUTO_SORT] ?: true,
+                downloadLimitKbps = prefs[Keys.TORRENT_DL_LIMIT_KBPS] ?: 0,
+                uploadLimitKbps = prefs[Keys.TORRENT_UL_LIMIT_KBPS] ?: 0,
+                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 3,
+                stopSeedRatio = (prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] ?: 100) / 100f,
+                wifiOnly = prefs[Keys.TORRENT_WIFI_ONLY] ?: true,
+                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 6881
+            )
+            val updated = transform(current)
+            prefs[Keys.TORRENT_SAVE_FOLDER] = updated.saveFolder.trim()
+            prefs[Keys.TORRENT_AUTO_SORT] = updated.autoSortOnComplete
+            prefs[Keys.TORRENT_DL_LIMIT_KBPS] = updated.downloadLimitKbps.coerceAtLeast(0)
+            prefs[Keys.TORRENT_UL_LIMIT_KBPS] = updated.uploadLimitKbps.coerceAtLeast(0)
+            prefs[Keys.TORRENT_MAX_ACTIVE] = updated.maxActiveDownloads.coerceIn(1, 20)
+            prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] = (updated.stopSeedRatio.coerceIn(0f, 50f) * 100f).toInt()
+            prefs[Keys.TORRENT_WIFI_ONLY] = updated.wifiOnly
+            prefs[Keys.TORRENT_LISTEN_PORT] = updated.listenPort.coerceIn(1024, 65535)
+        }
     }
 }

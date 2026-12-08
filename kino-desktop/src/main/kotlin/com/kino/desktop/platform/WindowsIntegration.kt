@@ -22,6 +22,11 @@ import kotlinx.serialization.json.Json
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.MenuItem
+import java.awt.PopupMenu
+import java.awt.SystemTray
+import java.awt.Toolkit
+import java.awt.TrayIcon
 import java.awt.Window
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
@@ -70,6 +75,9 @@ object WindowsIntegration {
         ".wmv", ".flv", ".mpg", ".mpeg", ".vob", ".ogv", ".3gp", ".rmvb", ".divx"
     )
     private const val PROG_ID = "Kino.VideoFile"
+    private const val MAGNET_PROG_ID = "Kino.Magnet"
+    private const val TORRENT_PROG_ID = "Kino.Torrent"
+    private const val CAPABILITIES_KEY = "Software\\Kino\\Capabilities"
 
     private val kernel32: Kernel32Power? = runCatching { Native.load("kernel32", Kernel32Power::class.java) }.getOrNull()
     private val dwmapi: DwmapiLib? = runCatching { Native.load("dwmapi", DwmapiLib::class.java) }.getOrNull()
@@ -449,6 +457,96 @@ object WindowsIntegration {
         "Opened Windows Default Apps — select Kino for your video types."
     }
 
+    /**
+     * Registers per-user (HKCU, no admin) magnet: URI and .torrent file capabilities so Kino appears
+     * cleanly in Windows Default Apps. Never modifies or hacks Windows UserChoice hashes.
+     */
+    fun registerTorrentHandlers(): Result<String> = runCatching {
+        val exe = resolveKinoExecutablePath()
+            ?: error("Run from packaged Kino.exe to register magnet: and .torrent handlers.")
+        val classes = "Software\\Classes"
+
+        // 1. magnet: protocol ProgId
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID", "", "URL:Magnet Protocol")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID", "URL Protocol", "")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID\\DefaultIcon")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID\\DefaultIcon", "", "\"$exe\",0")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID\\shell\\open\\command")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$MAGNET_PROG_ID\\shell\\open\\command", "", "\"$exe\" \"%1\"")
+
+        // Also register HKCU\Software\Classes\magnet fallback for apps invoking ShellExecute directly
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\magnet")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\magnet", "", "URL:Magnet Protocol")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\magnet", "URL Protocol", "")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\magnet\\DefaultIcon")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\magnet\\DefaultIcon", "", "\"$exe\",0")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\magnet\\shell\\open\\command")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\magnet\\shell\\open\\command", "", "\"$exe\" \"%1\"")
+
+        // 2. .torrent file ProgId + OpenWithProgids
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID", "", "BitTorrent File")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID\\DefaultIcon")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID\\DefaultIcon", "", "\"$exe\",0")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID\\shell\\open\\command")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\$TORRENT_PROG_ID\\shell\\open\\command", "", "\"$exe\" \"%1\"")
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$classes\\.torrent\\OpenWithProgids")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$classes\\.torrent\\OpenWithProgids", TORRENT_PROG_ID, "")
+
+        // 3. Proper Windows RegisteredApplications Capabilities (shows Kino in Default Apps UI)
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, CAPABILITIES_KEY)
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, CAPABILITIES_KEY, "ApplicationName", "Kino")
+        Advapi32Util.registrySetStringValue(
+            WinReg.HKEY_CURRENT_USER,
+            CAPABILITIES_KEY,
+            "ApplicationDescription",
+            "Offline media player with built-in BitTorrent downloads"
+        )
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$CAPABILITIES_KEY\\URLAssociations")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$CAPABILITIES_KEY\\URLAssociations", "magnet", MAGNET_PROG_ID)
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "$CAPABILITIES_KEY\\FileAssociations")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "$CAPABILITIES_KEY\\FileAssociations", ".torrent", TORRENT_PROG_ID)
+
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, "Software\\RegisteredApplications")
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, "Software\\RegisteredApplications", "Kino", CAPABILITIES_KEY)
+
+        "Registered Kino for magnet: links and .torrent files. Pick Kino in Windows Default Apps to make it default."
+    }
+
+    fun unregisterTorrentHandlers(): Result<String> = runCatching {
+        val classes = "Software\\Classes"
+        runCatching {
+            Advapi32Util.registryDeleteValue(WinReg.HKEY_CURRENT_USER, "$classes\\.torrent\\OpenWithProgids", TORRENT_PROG_ID)
+        }
+        runCatching {
+            Advapi32Util.registryDeleteValue(WinReg.HKEY_CURRENT_USER, "Software\\RegisteredApplications", "Kino")
+        }
+        deleteKeyTree("$classes\\$MAGNET_PROG_ID")
+        deleteKeyTree("$classes\\$TORRENT_PROG_ID")
+        deleteKeyTree(CAPABILITIES_KEY)
+        "Removed Kino magnet: and .torrent registrations."
+    }
+
+    fun isTorrentHandlersRegistered(): Boolean = runCatching {
+        Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, "$CAPABILITIES_KEY\\URLAssociations")
+    }.getOrDefault(false)
+
+    fun openTorrentDefaultAppsSettings(): Result<String> = runCatching {
+        if (!isTorrentHandlersRegistered()) {
+            registerTorrentHandlers().getOrThrow()
+        }
+        ProcessBuilder("explorer.exe", "ms-settings:defaultapps").start()
+        "Opened Windows Default Apps — search for Kino and assign MAGNET and .torrent."
+    }
+
+    fun readClipboardText(): String? = runCatching {
+        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+        if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
+            clipboard.getData(DataFlavor.stringFlavor) as? String
+        } else null
+    }.getOrNull()
+
     private fun deleteKeyTree(path: String) {
         runCatching {
             if (!Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, path)) return
@@ -639,5 +737,51 @@ class SingleInstanceBridge(private val dataDir: File = AppPaths.dataDir) {
     fun close() {
         runCatching { server?.close() }
         runCatching { portFile.delete() }
+    }
+}
+
+/**
+ * Lightweight Windows System Tray icon so Kino can keep active torrent downloads running
+ * quietly in the background when the user chooses "Keep in tray" on window close.
+ */
+class KinoSystemTray(
+    private val onRestore: () -> Unit,
+    private val onQuit: () -> Unit
+) {
+    private var trayIcon: TrayIcon? = null
+
+    fun show(tooltip: String = "Kino — Downloads running in background"): Boolean {
+        if (!SystemTray.isSupported()) return false
+        if (trayIcon != null) {
+            trayIcon?.toolTip = tooltip
+            return true
+        }
+        return runCatching {
+            val iconUrl = Thread.currentThread().contextClassLoader.getResource("icons/kino-32.png")
+                ?: Thread.currentThread().contextClassLoader.getResource("icons/kino-64.png")
+            val image = if (iconUrl != null) {
+                Toolkit.getDefaultToolkit().getImage(iconUrl)
+            } else {
+                java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            }
+            val menu = PopupMenu().apply {
+                add(MenuItem("Open Kino").apply { addActionListener { onRestore() } })
+                addSeparator()
+                add(MenuItem("Pause & Quit").apply { addActionListener { onQuit() } })
+            }
+            val icon = TrayIcon(image, tooltip, menu).apply {
+                isImageAutoSize = true
+                addActionListener { onRestore() }
+            }
+            SystemTray.getSystemTray().add(icon)
+            trayIcon = icon
+            true
+        }.getOrDefault(false)
+    }
+
+    fun hide() {
+        val icon = trayIcon ?: return
+        trayIcon = null
+        runCatching { SystemTray.getSystemTray().remove(icon) }
     }
 }
