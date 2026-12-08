@@ -173,7 +173,7 @@ internal fun LargeWidgetContent(
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(22.dp)
-            .background(Color(0xFF11131A))
+            .background(Color(0xFF14141A))
             .clickable(actionStartActivity(tapIntent))
     ) {
         if (state == null) {
@@ -187,7 +187,7 @@ internal fun LargeWidgetContent(
                 Text(
                     text = "Kino",
                     style = TextStyle(
-                        color = ColorProvider(Color(0xFFE5223B)),
+                        color = ColorProvider(Color(0xFFE50914)),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -214,7 +214,7 @@ internal fun LargeWidgetContent(
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(Color(0x9E06070A))
+                    .background(Color(0x9E0A0A0D))
             ) {}
 
             Column(
@@ -250,7 +250,7 @@ internal fun LargeWidgetContent(
                     Box(
                         modifier = GlanceModifier
                             .cornerRadius(12.dp)
-                            .background(Color(0xFFE5223B))
+                            .background(Color(0xFFE50914))
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -291,7 +291,7 @@ internal fun SmallWidgetContent(
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(20.dp)
-            .background(Color(0xFF11131A))
+            .background(Color(0xFF14141A))
             .clickable(actionStartActivity(tapIntent))
     ) {
         if (bitmap != null) {
@@ -304,7 +304,7 @@ internal fun SmallWidgetContent(
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(Color(0xA606070A))
+                    .background(Color(0xA60A0A0D))
             ) {}
         }
 
@@ -318,7 +318,7 @@ internal fun SmallWidgetContent(
                 modifier = GlanceModifier
                     .size(32.dp)
                     .cornerRadius(16.dp)
-                    .background(Color(0xFFE5223B)),
+                    .background(Color(0xFFE50914)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

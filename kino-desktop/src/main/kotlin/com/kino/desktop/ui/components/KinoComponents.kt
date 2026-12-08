@@ -1,8 +1,11 @@
 package com.kino.desktop.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,9 +17,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -32,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,26 +53,119 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
+import com.kino.desktop.ui.theme.KinoMotion
+import com.kino.desktop.ui.theme.KinoRedGlow
 import com.kino.desktop.ui.theme.LocalReducedMotion
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Surface
 import java.io.File
-import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * Byte-budgeted LRU image cache with bounded off-UI decoding, Skia downscaling,
+ * and in-flight deduplication so large Windows libraries scroll smoothly at 60+ fps.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
 private object ImageMemoryCache {
-    private const val MAX_ENTRIES = 160
-    private val map = Collections.synchronizedMap(
-        object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES + 1, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
-                size > MAX_ENTRIES
-        }
+    private const val MAX_CACHE_BYTES = 96L * 1024L * 1024L // 96 MB decoded bitmap budget
+    private val decodeDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+    private data class CachedEntry(
+        val lastModifiedMs: Long,
+        val bitmap: ImageBitmap,
+        val approxBytes: Long
     )
 
-    fun get(key: String): ImageBitmap? = map[key]
-    fun put(key: String, bmp: ImageBitmap) {
-        map[key] = bmp
+    private val lock = Any()
+    private var currentBytes = 0L
+    private val lru = object : LinkedHashMap<String, CachedEntry>(128, 0.75f, true) {}
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+
+    fun peek(path: String, maxDimensionPx: Int): ImageBitmap? {
+        val key = "$path@$maxDimensionPx"
+        return synchronized(lock) { lru[key]?.bitmap }
     }
+
+    suspend fun load(path: String, maxDimensionPx: Int): ImageBitmap? {
+        val key = "$path@$maxDimensionPx"
+        val existing = inFlight[key]
+        if (existing != null) return existing.await()
+
+        val deferred = CompletableDeferred<ImageBitmap?>()
+        val prev = inFlight.putIfAbsent(key, deferred)
+        if (prev != null) return prev.await()
+
+        try {
+            val result = withContext(decodeDispatcher) {
+                val f = File(path)
+                if (!f.isFile) return@withContext null
+                val mtime = f.lastModified()
+                val cached = synchronized(lock) { lru[key] }
+                if (cached != null && cached.lastModifiedMs == mtime) {
+                    return@withContext cached.bitmap
+                }
+                val bmp = decodeScaledBitmap(f, maxDimensionPx) ?: return@withContext null
+                val approxBytes = bmp.width.toLong() * bmp.height.toLong() * 4L
+                synchronized(lock) {
+                    val replaced = lru.put(key, CachedEntry(mtime, bmp, approxBytes))
+                    if (replaced != null) currentBytes -= replaced.approxBytes
+                    currentBytes += approxBytes
+                    val it = lru.entries.iterator()
+                    while (currentBytes > MAX_CACHE_BYTES && it.hasNext()) {
+                        val eldest = it.next()
+                        if (eldest.key == key) break
+                        currentBytes -= eldest.value.approxBytes
+                        it.remove()
+                    }
+                }
+                bmp
+            }
+            deferred.complete(result)
+            return result
+        } catch (_: Throwable) {
+            deferred.complete(null)
+            return null
+        } finally {
+            inFlight.remove(key, deferred)
+        }
+    }
+
+    private fun decodeScaledBitmap(file: File, maxDimensionPx: Int): ImageBitmap? = runCatching {
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) return null
+        SkiaImage.makeFromEncoded(bytes).use { src ->
+            val maxSide = maxOf(src.width, src.height)
+            if (maxSide <= maxDimensionPx || maxDimensionPx <= 0) {
+                return src.toComposeImageBitmap()
+            }
+            val scale = maxDimensionPx.toFloat() / maxSide.toFloat()
+            val targetW = (src.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (src.height * scale).toInt().coerceAtLeast(1)
+            Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
+                Paint().use { paint ->
+                    surface.canvas.drawImageRect(
+                        src,
+                        Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                        Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
+                        SamplingMode.MITCHELL,
+                        paint,
+                        true
+                    )
+                }
+                surface.makeImageSnapshot().use { scaled ->
+                    scaled.toComposeImageBitmap()
+                }
+            }
+        }
+    }.getOrNull()
 }
 
 @Composable
@@ -75,36 +174,37 @@ fun KinoMediaImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    showPlaceholderIcon: Boolean = true
+    showPlaceholderIcon: Boolean = true,
+    maxDimensionPx: Int = 640
 ) {
-    val fileKey = remember(path) {
-        if (path.isNullOrBlank()) null
-        else {
-            val f = File(path)
-            if (f.isFile) "${f.absolutePath}#${f.lastModified()}" else null
-        }
+    val reducedMotion = LocalReducedMotion.current
+    var bitmap by remember(path, maxDimensionPx) {
+        mutableStateOf(if (path.isNullOrBlank()) null else ImageMemoryCache.peek(path, maxDimensionPx))
+    }
+    var isDecoding by remember(path, maxDimensionPx) {
+        mutableStateOf(!path.isNullOrBlank() && bitmap == null)
     }
 
-    var bitmap by remember(fileKey) { mutableStateOf(fileKey?.let { ImageMemoryCache.get(it) }) }
-
-    LaunchedEffect(fileKey) {
-        if (fileKey == null || bitmap != null) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                val bytes = File(path!!).readBytes()
-                if (bytes.isEmpty()) null
-                else SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
-            }.getOrNull()
+    LaunchedEffect(path, maxDimensionPx) {
+        if (path.isNullOrBlank()) {
+            bitmap = null
+            isDecoding = false
+            return@LaunchedEffect
         }
-        if (loaded != null) {
-            ImageMemoryCache.put(fileKey, loaded)
-            bitmap = loaded
-        }
+        val loaded = ImageMemoryCache.load(path, maxDimensionPx)
+        bitmap = loaded
+        isDecoding = false
     }
+
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (bitmap != null) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.DEFAULT_MS, easing = FastOutSlowInEasing),
+        label = "media_image_alpha"
+    )
 
     Box(
         modifier = modifier.background(
-            Brush.linearGradient(colors = listOf(Color(0xFF151924), Color(0xFF0C0E14)))
+            Brush.linearGradient(colors = listOf(Color(0xFF1A1A22), Color(0xFF0E0E14)))
         ),
         contentAlignment = Alignment.Center
     ) {
@@ -114,13 +214,17 @@ fun KinoMediaImage(
                 bitmap = bmp,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = imageAlpha }
             )
+        } else if (isDecoding) {
+            ShimmerBox(modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp))
         } else if (showPlaceholderIcon) {
             Icon(
                 imageVector = Icons.Rounded.Movie,
                 contentDescription = null,
-                tint = Color(0xFF363D4F),
+                tint = Color(0xFF3E4152),
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -172,28 +276,50 @@ fun PressScaleCard(
     modifier: Modifier = Modifier,
     onContextAction: (() -> Unit)? = null,
     shape: Shape = RoundedCornerShape(16.dp),
+    hoverScale: Float = 1.04f,
     content: @Composable () -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+    val highlighted = hovered || focused
+
     val scale by animateFloatAsState(
         targetValue = when {
             reducedMotion -> 1f
             pressed -> 0.975f
-            hovered -> 1.015f
+            highlighted -> hoverScale
             else -> 1f
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.DEFAULT_MS, easing = FastOutSlowInEasing),
         label = "card_press_scale"
+    )
+    val glowBorder by animateColorAsState(
+        targetValue = if (highlighted) KinoRedGlow else Color.Transparent,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.DEFAULT_MS),
+        label = "card_glow_border"
+    )
+    val glowElevation by animateDpAsState(
+        targetValue = if (highlighted && !reducedMotion) 14.dp else 0.dp,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.DEFAULT_MS),
+        label = "card_glow_elevation"
     )
 
     var baseModifier = modifier
+        .zIndex(if (highlighted) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
+        .shadow(
+            elevation = glowElevation,
+            shape = shape,
+            ambientColor = KinoRedGlow,
+            spotColor = KinoRedGlow
+        )
+        .border(1.5.dp, glowBorder, shape)
         .clip(shape)
         .hoverable(interactionSource)
         .combinedClickable(

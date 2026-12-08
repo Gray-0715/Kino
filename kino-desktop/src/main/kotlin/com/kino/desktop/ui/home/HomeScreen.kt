@@ -326,25 +326,36 @@ private fun ContinueHeroCard(
     PressScaleCard(
         onClick = onResume,
         onContextAction = onContextAction,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
+        hoverScale = 1.015f,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
             KinoMediaImage(
                 path = card.backdropPath,
                 contentDescription = card.title,
                 showPlaceholderIcon = false,
+                maxDimensionPx = 1440,
                 modifier = Modifier.matchParentSize()
             )
             Box(
                 modifier = Modifier.matchParentSize().background(
                     Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.14f),
-                        0.38f to Color.Black.copy(alpha = 0.28f),
-                        0.68f to Color.Black.copy(alpha = 0.78f),
-                        1.0f to Color.Black.copy(alpha = 0.95f)
+                        0.0f to Color(0xFF0A0A0D).copy(alpha = 0.12f),
+                        0.34f to Color(0xFF0A0A0D).copy(alpha = 0.34f),
+                        0.66f to Color(0xFF0A0A0D).copy(alpha = 0.82f),
+                        1.0f to Color(0xFF0A0A0D).copy(alpha = 0.97f)
+                    )
+                )
+            )
+            Box(
+                modifier = Modifier.matchParentSize().background(
+                    Brush.horizontalGradient(
+                        0.0f to Color(0xFF0A0A0D).copy(alpha = 0.72f),
+                        0.55f to Color(0xFF0A0A0D).copy(alpha = 0.22f),
+                        1.0f to Color.Transparent
                     )
                 )
             )

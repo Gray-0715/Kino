@@ -11,15 +11,30 @@ import com.kino.desktop.domain.parser.FolderSequenceResolver
 import com.kino.desktop.domain.parser.ParsedMediaInfo
 import com.kino.desktop.domain.parser.RawVideoFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.EnumSet
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ScanStatus(
     val isScanning: Boolean = false,
@@ -75,27 +90,38 @@ class LibraryScanner(
                 val existingByPath = existingAll.filter { !it.filePath.isNullOrBlank() }
                     .associateBy { it.filePath!!.lowercase(Locale.ROOT) }
 
-                val candidates = mutableListOf<Pair<String, DiscoveredFile>>()
-                uniqueDiscovered.forEachIndexed { idx, file ->
-                    ensureActive()
-                    val cached = existingByPath[file.filePath.lowercase(Locale.ROOT)]
-                    val fp = if (cached != null && cached.missingSinceMs == null && file.lastModifiedMs > 0 &&
-                        cached.fileSizeBytes == file.sizeBytes &&
-                        cached.lastModifiedMs == file.lastModifiedMs
-                    ) {
-                        cached.fingerprint
-                    } else {
-                        VideoFingerprinter.fingerprintFile(File(file.filePath))
-                    }
-                    if (fp != null) {
-                        candidates.add(fp to file)
-                    } else {
-                        complete = false
-                    }
-                    if (idx % 50 == 0) {
-                        _scanStatus.value = _scanStatus.value.copy(scannedCount = idx + 1)
-                    }
+                val fpSemaphore = Semaphore(4)
+                val scannedCounter = AtomicInteger(0)
+                val hadFingerprintFailure = AtomicBoolean(false)
+                val candidates: List<Pair<String, DiscoveredFile>> = coroutineScope {
+                    uniqueDiscovered.map { file ->
+                        async(Dispatchers.IO) {
+                            ensureActive()
+                            val cached = existingByPath[file.filePath.lowercase(Locale.ROOT)]
+                            val fp = if (cached != null && cached.missingSinceMs == null && file.lastModifiedMs > 0 &&
+                                cached.fileSizeBytes == file.sizeBytes &&
+                                cached.lastModifiedMs == file.lastModifiedMs
+                            ) {
+                                cached.fingerprint
+                            } else {
+                                fpSemaphore.withPermit {
+                                    VideoFingerprinter.fingerprintFile(File(file.filePath))
+                                }
+                            }
+                            val done = scannedCounter.incrementAndGet()
+                            if (done % 50 == 0 || done == uniqueDiscovered.size) {
+                                _scanStatus.value = _scanStatus.value.copy(scannedCount = done)
+                            }
+                            if (fp != null) {
+                                fp to file
+                            } else {
+                                hadFingerprintFailure.set(true)
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
+                if (hadFingerprintFailure.get()) complete = false
 
                 val legacyUris = database.getAllProgressSnapshot().associate { it.fingerprint to "" } +
                     existingAll.associate { it.fingerprint to it.uri }
@@ -225,34 +251,41 @@ class LibraryScanner(
                 currentMissing || item.durationMs <= 0L || baseNeeded || resumeNeeded
             }
 
-            for (batch in needingThumbs.chunked(8)) {
-                val results = batch.map { item ->
-                    ensureActive()
-                    val baseMissing = thumbnailGenerator.getBaseThumbnailPath(item.fingerprint) == null
-                    val refreshBase = baseMissing || (needsThumbRefresh && !ThumbnailGenerator.isCurrentVersionPath(item.thumbnailPath))
-                    val baseResult = thumbnailGenerator.getOrCreateThumbnail(
-                        fingerprint = item.fingerprint,
-                        filePath = item.filePath,
-                        knownDurationMs = item.durationMs,
-                        season = item.season,
-                        episode = item.episode,
-                        forceRefresh = refreshBase
-                    )
-                    val effectiveDuration = item.durationMs.takeIf { it > 0L } ?: baseResult.durationMs
-                    val stoppedPosMs = inProgressPositionMs(item)
-                    val resumePath = if (stoppedPosMs != null && needsResumeCapture(item, stoppedPosMs)) {
-                        thumbnailGenerator.captureResumeThumbnail(
-                            fingerprint = item.fingerprint,
-                            filePath = item.filePath,
-                            positionMs = stoppedPosMs,
-                            durationMs = effectiveDuration
-                        )
-                    } else if (stoppedPosMs != null && ThumbnailGenerator.isResumeThumbnailPath(item.thumbnailPath) &&
-                        item.thumbnailPath != null && File(item.thumbnailPath).exists()
-                    ) {
-                        item.thumbnailPath
-                    } else null
-                    Triple(item, baseResult, resumePath)
+            val thumbSemaphore = Semaphore(3)
+            for (batch in needingThumbs.chunked(9)) {
+                val results = coroutineScope {
+                    batch.map { item ->
+                        async(Dispatchers.IO) {
+                            thumbSemaphore.withPermit {
+                                ensureActive()
+                                val baseMissing = thumbnailGenerator.getBaseThumbnailPath(item.fingerprint) == null
+                                val refreshBase = baseMissing || (needsThumbRefresh && !ThumbnailGenerator.isCurrentVersionPath(item.thumbnailPath))
+                                val baseResult = thumbnailGenerator.getOrCreateThumbnail(
+                                    fingerprint = item.fingerprint,
+                                    filePath = item.filePath,
+                                    knownDurationMs = item.durationMs,
+                                    season = item.season,
+                                    episode = item.episode,
+                                    forceRefresh = refreshBase
+                                )
+                                val effectiveDuration = item.durationMs.takeIf { it > 0L } ?: baseResult.durationMs
+                                val stoppedPosMs = inProgressPositionMs(item)
+                                val resumePath = if (stoppedPosMs != null && needsResumeCapture(item, stoppedPosMs)) {
+                                    thumbnailGenerator.captureResumeThumbnail(
+                                        fingerprint = item.fingerprint,
+                                        filePath = item.filePath,
+                                        positionMs = stoppedPosMs,
+                                        durationMs = effectiveDuration
+                                    )
+                                } else if (stoppedPosMs != null && ThumbnailGenerator.isResumeThumbnailPath(item.thumbnailPath) &&
+                                    item.thumbnailPath != null && File(item.thumbnailPath).exists()
+                                ) {
+                                    item.thumbnailPath
+                                } else null
+                                Triple(item, baseResult, resumePath)
+                            }
+                        }
+                    }.awaitAll()
                 }
                 database.withTransaction {
                     for ((item, result, resumePath) in results) {
@@ -459,35 +492,63 @@ class LibraryScanner(
         )
     }
 
-    private fun walkDirectory(dir: File, out: MutableList<DiscoveredFile>, depth: Int = 0): Boolean {
-        if (depth > 8) return true
-        val children = dir.listFiles() ?: return false
+    /**
+     * Walks directory trees using NIO BasicFileAttributes so Windows NTFS reads file type,
+     * size, and lastModifiedTime in a single FindNextFile syscall instead of 4 per file.
+     */
+    private fun walkDirectory(dir: File, out: MutableList<DiscoveredFile>, maxDepth: Int = 8): Boolean {
+        val rootPath = runCatching { dir.toPath() }.getOrNull() ?: return false
         var complete = true
-        for (child in children) {
-            val name = child.name
-            if (name.startsWith(".")) continue
-            if (child.isDirectory) {
-                val lower = name.lowercase(Locale.ROOT)
-                if (lower == "thumbnails" || lower == "subs" || lower == "subtitles" || lower == "\$recycle.bin") continue
-                if (!walkDirectory(child, out, depth + 1)) complete = false
-            } else if (child.isFile) {
-                if (!FilenameParser.isVideoFile(name)) continue
-                val size = child.length()
-                if (size < 16 * 1024L) continue
-                val parent = child.parentFile
-                out.add(
-                    DiscoveredFile(
-                        uri = child.toURI().toString(),
-                        filePath = child.absolutePath,
-                        fileName = name,
-                        parentPath = parent?.absolutePath ?: "",
-                        parentFolderName = parent?.name,
-                        grandParentFolderName = parent?.parentFile?.name,
-                        sizeBytes = size,
-                        lastModifiedMs = child.lastModified()
-                    )
-                )
-            }
+        runCatching {
+            Files.walkFileTree(
+                rootPath,
+                EnumSet.noneOf(FileVisitOption::class.java),
+                maxDepth + 1,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(current: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (current == rootPath) return FileVisitResult.CONTINUE
+                        val name = current.fileName?.toString() ?: return FileVisitResult.SKIP_SUBTREE
+                        if (name.startsWith(".")) return FileVisitResult.SKIP_SUBTREE
+                        val lower = name.lowercase(Locale.ROOT)
+                        if (lower == "thumbnails" || lower == "subs" || lower == "subtitles" ||
+                            lower == "\$recycle.bin" || lower == "system volume information"
+                        ) {
+                            return FileVisitResult.SKIP_SUBTREE
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (!attrs.isRegularFile) return FileVisitResult.CONTINUE
+                        val name = file.fileName?.toString() ?: return FileVisitResult.CONTINUE
+                        if (name.startsWith(".") || !FilenameParser.isVideoFile(name)) return FileVisitResult.CONTINUE
+                        val size = attrs.size()
+                        if (size < 16 * 1024L) return FileVisitResult.CONTINUE
+                        val parent = file.parent
+                        val grandParent = parent?.parent
+                        out.add(
+                            DiscoveredFile(
+                                uri = file.toUri().toString(),
+                                filePath = file.toAbsolutePath().toString(),
+                                fileName = name,
+                                parentPath = parent?.toAbsolutePath()?.toString() ?: "",
+                                parentFolderName = parent?.fileName?.toString(),
+                                grandParentFolderName = grandParent?.fileName?.toString(),
+                                sizeBytes = size,
+                                lastModifiedMs = attrs.lastModifiedTime().toMillis()
+                            )
+                        )
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                        complete = false
+                        return FileVisitResult.CONTINUE
+                    }
+                }
+            )
+        }.onFailure {
+            complete = false
         }
         return complete
     }

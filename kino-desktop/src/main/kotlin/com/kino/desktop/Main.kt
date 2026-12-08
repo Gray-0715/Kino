@@ -46,6 +46,7 @@ import com.kino.desktop.ui.onboarding.OnboardingScreen
 import com.kino.desktop.ui.player.PlayerScreen
 import com.kino.desktop.ui.series.SeriesDetailScreen
 import com.kino.desktop.ui.settings.SettingsScreen
+import com.kino.desktop.ui.theme.KinoMotion
 import com.kino.desktop.ui.theme.KinoTheme
 import com.kino.desktop.ui.theme.isWindowsSystemDark
 import kotlinx.coroutines.*
@@ -133,7 +134,7 @@ private fun clampBoundsToMonitors(b: WindowBounds): WindowState {
     val w = b.width.coerceIn(900, 3840)
     val h = b.height.coerceIn(600, 2160)
     val placement = if (b.maximized) WindowPlacement.Maximized else WindowPlacement.Floating
-    if (b.x < 0 || b.y < 0) {
+    if (b.x == -1 && b.y == -1) {
         return WindowState(placement = placement, position = WindowPosition.Aligned(Alignment.Center), size = DpSize(w.dp, h.dp))
     }
     val screens = runCatching {
@@ -613,7 +614,7 @@ fun main(args: Array<String>) {
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             Crossfade(
                                 targetState = route,
-                                animationSpec = tween(if (qaScreenshotsDir != null) 0 else 180),
+                                animationSpec = tween(if (qaScreenshotsDir != null) 0 else KinoMotion.DEFAULT_MS),
                                 label = "desktop_route"
                             ) { active ->
                                 when (active) {

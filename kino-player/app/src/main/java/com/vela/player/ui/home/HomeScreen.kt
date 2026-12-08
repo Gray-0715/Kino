@@ -498,10 +498,10 @@ private fun ContinueHeroCard(
     PressScaleCard(
         onClick = onResume,
         onLongClick = onLongClick,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
     ) {
         Box(modifier = Modifier.fillMaxWidth().heightIn(min = 244.dp)) {
             VelaMediaImage(
@@ -510,16 +510,16 @@ private fun ContinueHeroCard(
                 showPlaceholderIcon = false,
                 modifier = Modifier.matchParentSize()
             )
-            // Soft cinematic bottom-weighted scrim so the last-stopped frame shines clearly on top
+            // Soft cinematic bottom-weighted scrim so titles remain crisp over bright frames
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.14f),
-                            0.38f to Color.Black.copy(alpha = 0.28f),
-                            0.68f to Color.Black.copy(alpha = 0.78f),
-                            1.0f to Color.Black.copy(alpha = 0.95f)
+                            0.0f to Color(0xFF0A0A0D).copy(alpha = 0.14f),
+                            0.36f to Color(0xFF0A0A0D).copy(alpha = 0.34f),
+                            0.66f to Color(0xFF0A0A0D).copy(alpha = 0.82f),
+                            1.0f to Color(0xFF0A0A0D).copy(alpha = 0.97f)
                         )
                     )
             )

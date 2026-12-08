@@ -31,27 +31,51 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.vela.player.data.preferences.ThemeMode
 
-// Kino Flagship Cinema OLED Palette (True-Black OLED + Cinema Crimson + Obsidian Titanium Depth)
-val VelaTrueBlack = Color(0xFF06070A)
-val VelaSurface = Color(0xFF11131A)
-val VelaSurfaceElevated = Color(0xFF191C26)
-val VelaSurfaceHigh = Color(0xFF222634)
-val VelaAmber = Color(0xFFE5223B)
-val VelaAmberLight = Color(0xFFFF6B7F)
-val VelaAmberContainer = Color(0xFF2D0E17)
+// Kino Flagship Netflix-Red & Near-Black OLED Palette (synchronized 1:1 with Desktop KinoTheme.kt)
+val VelaTrueBlack = Color(0xFF0A0A0D)
+val VelaSurface = Color(0xFF14141A)
+val VelaSurfaceElevated = Color(0xFF1C1C24)
+val VelaSurfaceHigh = Color(0xFF252530)
+val VelaAmber = Color(0xFFE50914)
+val VelaRedHover = Color(0xFFF6121D)
+val VelaRedDeep = Color(0xFFB20710)
+val VelaRedGlow = Color(0x59E50914) // rgba(229, 9, 20, 0.35)
+val VelaAmberLight = Color(0xFFFF5A63)
+val VelaAmberContainer = Color(0xFF2B0B0E)
 val VelaOnAmber = Color(0xFFFFFFFF)
-val VelaTextPrimary = Color(0xFFF5F7FB)
-val VelaTextSecondary = Color(0xFF98A1B5)
-val VelaOutline = Color(0xFF252A38)
-val VelaError = Color(0xFFFF6B6B)
+val VelaTextPrimary = Color(0xFFF6F7FA)
+val VelaTextSecondary = Color(0xFFA1A6B8)
+val VelaOutline = Color(0xFF2A2A36)
+val VelaError = Color(0xFFFF5A5F)
 
 // Optional Light Palette (crisp high-contrast buttons & text)
 val VelaLightBg = Color(0xFFF6F7FA)
 val VelaLightSurface = Color(0xFFFFFFFF)
 val VelaLightElevated = Color(0xFFECEEF4)
-val VelaLightAmber = Color(0xFFD11932)
+val VelaLightAmber = Color(0xFFB20710)
 val VelaLightText = Color(0xFF10131A)
 val VelaLightSecondary = Color(0xFF525A6D)
+
+object KinoMotion {
+    const val FAST_MS = 180
+    const val DEFAULT_MS = 220
+    const val EMPHASIZED_MS = 250
+}
+
+object KinoSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+}
+
+object KinoRadii {
+    val chip = 8.dp
+    val control = 12.dp
+    val card = 16.dp
+    val hero = 22.dp
+}
 
 private val VelaOledColorScheme = darkColorScheme(
     primary = VelaAmber,
@@ -71,11 +95,11 @@ private val VelaOledColorScheme = darkColorScheme(
     surfaceVariant = VelaSurfaceElevated,
     onSurfaceVariant = VelaTextSecondary,
     surfaceContainerLowest = VelaTrueBlack,
-    surfaceContainerLow = Color(0xFF0C0E14),
+    surfaceContainerLow = Color(0xFF101016),
     surfaceContainer = VelaSurface,
     surfaceContainerHigh = VelaSurfaceElevated,
     surfaceContainerHighest = VelaSurfaceHigh,
-    outline = Color(0xFF353C4F),
+    outline = Color(0xFF3A3A48),
     outlineVariant = VelaOutline,
     error = VelaError,
     onError = Color(0xFF260608)

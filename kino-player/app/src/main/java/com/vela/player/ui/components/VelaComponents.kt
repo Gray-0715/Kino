@@ -1,5 +1,7 @@
 package com.vela.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -11,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -69,9 +72,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.vela.player.ui.theme.KinoMotion
 import com.vela.player.ui.theme.LocalReducedMotion
+import com.vela.player.ui.theme.VelaRedGlow
 import java.io.File
 
 @Composable
@@ -91,30 +97,37 @@ fun VelaMediaImage(
             else -> File(path)
         }
     }
+    var isLoading by remember(path) { mutableStateOf(model != null) }
 
     Box(
         modifier = modifier.background(
             Brush.linearGradient(
-                colors = listOf(Color(0xFF151924), Color(0xFF0C0E14))
+                colors = listOf(Color(0xFF1A1A22), Color(0xFF0E0E14))
             )
         ),
         contentAlignment = Alignment.Center
     ) {
         if (model != null) {
+            if (isLoading) {
+                ShimmerBox(modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp))
+            }
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(model)
-                    .crossfade(!reducedMotion)
+                    .crossfade(if (reducedMotion) 0 else KinoMotion.DEFAULT_MS)
                     .build(),
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                onState = { state ->
+                    isLoading = state is AsyncImagePainter.State.Loading
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (showPlaceholderIcon) {
             Icon(
                 imageVector = Icons.Rounded.Movie,
                 contentDescription = null,
-                tint = Color(0xFF363D4F),
+                tint = Color(0xFF3E4152),
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -173,9 +186,14 @@ fun PressScaleCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed && !reducedMotion) 0.965f else 1f,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS, easing = FastOutSlowInEasing),
         label = "card_press_scale"
+    )
+    val glowBorder by animateColorAsState(
+        targetValue = if (pressed) VelaRedGlow else Color.Transparent,
+        animationSpec = if (reducedMotion) tween(0) else tween(KinoMotion.FAST_MS),
+        label = "card_press_glow"
     )
 
     Box(
@@ -184,6 +202,7 @@ fun PressScaleCard(
                 scaleX = scale
                 scaleY = scale
             }
+            .border(1.5.dp, glowBorder, shape)
             .clip(shape)
             .combinedClickable(
                 interactionSource = interactionSource,
