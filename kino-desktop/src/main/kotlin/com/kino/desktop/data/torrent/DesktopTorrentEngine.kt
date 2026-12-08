@@ -75,11 +75,37 @@ class DesktopTorrentEngine(
     private val manifestFile: File get() = File(torrentsDir, "torrents.json")
     private val tempMetaDir: File get() = File(torrentsDir, "meta_tmp").apply { mkdirs() }
 
-    private val session = SessionManager()
+    @Volatile private var sessionRef: SessionManager? = null
     private val started = AtomicBoolean(false)
     private val shuttingDown = AtomicBoolean(false)
     private var pollJob: Job? = null
     private var settingsJob: Job? = null
+
+    private fun ensureNativeDllConfigured() {
+        if (!System.getProperty("libtorrent4j.jni.path").isNullOrBlank()) return
+        val adjacent = File(AppPaths.appInstallDir, "libtorrent4j.dll")
+        if (adjacent.isFile) {
+            System.setProperty("libtorrent4j.jni.path", adjacent.absolutePath)
+            return
+        }
+        val stream = Thread.currentThread().contextClassLoader.getResourceAsStream("lib/x86_64/libtorrent4j.dll")
+            ?: return
+        val extracted = File(AppPaths.cacheDir, "libtorrent4j-2.1.0-39.dll")
+        if (!extracted.isFile || extracted.length() == 0L) {
+            extracted.parentFile?.mkdirs()
+            stream.use { input ->
+                extracted.outputStream().use { output -> input.copyTo(output) }
+            }
+        } else {
+            stream.close()
+        }
+        if (extracted.isFile) {
+            System.setProperty("libtorrent4j.jni.path", extracted.absolutePath)
+        }
+    }
+
+    private fun requireSession(): SessionManager =
+        sessionRef ?: error("Torrent engine is not running.")
 
     private val records = ConcurrentHashMap<String, PersistedTorrentRecord>()
     private val sortedHashes = ConcurrentHashMap.newKeySet<String>()
@@ -103,9 +129,12 @@ class DesktopTorrentEngine(
             runCatching {
                 torrentsDir.mkdirs()
                 loadManifest()
+                ensureNativeDllConfigured()
+                val s = SessionManager()
+                sessionRef = s
                 val sp = buildSettingsPack(preferencesRepository.current().torrent)
-                session.addListener(alertListener)
-                session.start(SessionParams(sp))
+                s.addListener(alertListener)
+                s.start(SessionParams(sp))
                 restorePersistedTorrents()
                 _stats.value = _stats.value.copy(engineReady = true, engineError = null)
                 startPolling()
@@ -138,9 +167,10 @@ class DesktopTorrentEngine(
         settingsJob = appScope.launch(Dispatchers.IO) {
             preferencesRepository.settingsFlow.collect { s ->
                 val next = s.torrent
-                if (next != lastApplied && session.isRunning) {
+                val mgr = sessionRef
+                if (next != lastApplied && mgr != null && mgr.isRunning) {
                     lastApplied = next
-                    runCatching { session.applySettings(buildSettingsPack(next)) }
+                    runCatching { mgr.applySettings(buildSettingsPack(next)) }
                 }
             }
         }
@@ -189,17 +219,18 @@ class DesktopTorrentEngine(
             require(magnet.startsWith("magnet:?", ignoreCase = true)) {
                 "Not a valid magnet link (must start with magnet:?)."
             }
-            if (!session.isRunning) {
+            if (sessionRef?.isRunning != true) {
                 startAsync()
                 repeat(30) {
-                    if (session.isRunning) return@repeat
+                    if (sessionRef?.isRunning == true) return@repeat
                     delay(100)
                 }
             }
-            require(session.isRunning) { "Torrent engine is still starting up. Try again in a moment." }
+            val mgr = sessionRef
+            require(mgr != null && mgr.isRunning) { "Torrent engine is still starting up. Try again in a moment." }
 
             val fetched = runCatching {
-                session.fetchMagnet(magnet, 18, tempMetaDir)
+                mgr.fetchMagnet(magnet, 18, tempMetaDir)
             }.getOrNull()
 
             if (fetched != null && fetched.isNotEmpty()) {
@@ -271,7 +302,8 @@ class DesktopTorrentEngine(
         sequential: Boolean
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            require(session.isRunning) { "Torrent engine is not running." }
+            val mgr = requireSession()
+            require(mgr.isRunning) { "Torrent engine is not running." }
             destinationDir.mkdirs()
 
             val flags: torrent_flags_t = if (sequential) {
@@ -292,14 +324,14 @@ class DesktopTorrentEngine(
                     if (selectedFileIndices.isEmpty() || idx in selectedFileIndices) Priority.DEFAULT else Priority.IGNORE
                 }
                 val resumeFile = resumeFileFor(finalHash).takeIf { it.isFile }
-                session.download(ti, destinationDir, resumeFile, priorities, null, flags)
+                mgr.download(ti, destinationDir, resumeFile, priorities, null, flags)
                 if (sequential) {
                     delay(150)
                     findHandle(finalHash)?.let { prioritizeVideoEndpoints(it, ti) }
                 }
             } else {
                 finalHash = preview.infoHash.lowercase(Locale.ROOT)
-                session.download(preview.sourceUriOrPath, destinationDir, flags)
+                mgr.download(preview.sourceUriOrPath, destinationDir, flags)
             }
 
             records[finalHash] = PersistedTorrentRecord(
@@ -344,8 +376,9 @@ class DesktopTorrentEngine(
     }
 
     fun pauseAll() {
-        if (!session.isRunning) return
-        val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+        val mgr = sessionRef ?: return
+        if (!mgr.isRunning) return
+        val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
         for (h in handles) {
             if (!h.isValid) continue
             val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
@@ -361,12 +394,13 @@ class DesktopTorrentEngine(
 
     fun remove(infoHash: String, deleteFiles: Boolean) {
         appScope.launch(Dispatchers.IO) {
+            val mgr = sessionRef
             val h = findHandle(infoHash)
-            if (h != null && h.isValid) {
+            if (mgr != null && h != null && h.isValid) {
                 if (deleteFiles) {
-                    session.remove(h, SessionHandle.DELETE_FILES)
+                    mgr.remove(h, SessionHandle.DELETE_FILES)
                 } else {
-                    session.remove(h)
+                    mgr.remove(h)
                 }
             }
             records.remove(infoHash)
@@ -555,8 +589,9 @@ class DesktopTorrentEngine(
             while (isActive && !shuttingDown.get()) {
                 refreshSnapshot()
                 // Save fastresume periodically every 30s for active torrents
-                if (++tick % 30 == 0 && session.isRunning) {
-                    val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+                val mgr = sessionRef
+                if (++tick % 30 == 0 && mgr != null && mgr.isRunning) {
+                    val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
                     for (h in handles) {
                         if (h.isValid && h.needSaveResumeData()) {
                             runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
@@ -569,9 +604,10 @@ class DesktopTorrentEngine(
     }
 
     private fun refreshSnapshot() {
-        if (!session.isRunning) return
+        val mgr = sessionRef ?: return
+        if (!mgr.isRunning) return
         val cfg = preferencesRepository.current().torrent
-        val handles = runCatching { SessionHandle(session.swig()).torrents() }.getOrDefault(emptyList())
+        val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
         val items = mutableListOf<TorrentItemUi>()
         var activeDownloads = 0
 
@@ -692,15 +728,16 @@ class DesktopTorrentEngine(
         _torrents.value = items.sortedByDescending { it.addedAtMs }
         _stats.value = TorrentSessionStats(
             engineReady = true,
-            totalDownloadRateBps = session.downloadRate().coerceAtLeast(0L),
-            totalUploadRateBps = session.uploadRate().coerceAtLeast(0L),
-            dhtNodes = session.dhtNodes().coerceAtLeast(0L),
+            totalDownloadRateBps = mgr.downloadRate().coerceAtLeast(0L),
+            totalUploadRateBps = mgr.uploadRate().coerceAtLeast(0L),
+            dhtNodes = mgr.dhtNodes().coerceAtLeast(0L),
             activeCount = activeDownloads,
             engineError = null
         )
     }
 
     private fun restorePersistedTorrents() {
+        val mgr = sessionRef ?: return
         for (rec in records.values) {
             runCatching {
                 val saveDir = File(rec.savePath).apply { mkdirs() }
@@ -712,9 +749,9 @@ class DesktopTorrentEngine(
 
                 if (tFile.isFile) {
                     val ti = TorrentInfo(tFile)
-                    session.download(ti, saveDir, rFile, null, null, flags)
+                    mgr.download(ti, saveDir, rFile, null, null, flags)
                 } else if (!rec.magnetUri.isNullOrBlank()) {
-                    session.download(rec.magnetUri, saveDir, flags)
+                    mgr.download(rec.magnetUri, saveDir, flags)
                 }
                 if (rec.autoSortStatus == AutoSortStatus.SORTED || rec.autoSortStatus == AutoSortStatus.UNSORTED) {
                     sortedHashes.add(rec.infoHash)
@@ -724,9 +761,10 @@ class DesktopTorrentEngine(
     }
 
     private fun findHandle(infoHash: String): TorrentHandle? {
-        if (!session.isRunning) return null
+        val mgr = sessionRef ?: return null
+        if (!mgr.isRunning) return null
         return runCatching {
-            val h = session.find(Sha1Hash.parseHex(infoHash))
+            val h = mgr.find(Sha1Hash.parseHex(infoHash))
             if (h != null && h.isValid) h else null
         }.getOrNull()
     }
@@ -758,9 +796,10 @@ class DesktopTorrentEngine(
         if (!shuttingDown.compareAndSet(false, true)) return
         pollJob?.cancel()
         settingsJob?.cancel()
-        if (!session.isRunning) return
+        val mgr = sessionRef ?: return
+        if (!mgr.isRunning) return
         runCatching {
-            val handles = SessionHandle(session.swig()).torrents()
+            val handles = SessionHandle(mgr.swig()).torrents()
             for (h in handles) {
                 if (h.isValid) {
                     runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
@@ -768,8 +807,8 @@ class DesktopTorrentEngine(
             }
             Thread.sleep(350)
             saveManifest()
-            session.removeListener(alertListener)
-            session.stop()
+            mgr.removeListener(alertListener)
+            mgr.stop()
         }
     }
 

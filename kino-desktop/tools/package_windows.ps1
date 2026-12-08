@@ -32,6 +32,23 @@ New-Item -ItemType Directory -Force -Path $stageKino | Out-Null
 Write-Output "Staging Kino app image..."
 Copy-Item -Recurse -Force "$appImage\*" $stageKino
 Copy-Item -Force $libMpv (Join-Path $stageKino "libmpv-2.dll")
+
+# Extract native libtorrent4j.dll from staged libtorrent4j-windows JAR beside Kino.exe
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ltWinJar = Get-ChildItem (Join-Path $stageKino "app") -Filter "libtorrent4j-windows-*.jar" | Select-Object -First 1
+if ($ltWinJar) {
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ltWinJar.FullName)
+    try {
+        $dllEntry = $zip.GetEntry("lib/x86_64/libtorrent4j.dll")
+        if ($dllEntry) {
+            $dstDll = Join-Path $stageKino "libtorrent4j.dll"
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($dllEntry, $dstDll, $true)
+            Write-Output "Extracted libtorrent4j.dll next to Kino.exe"
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
 Copy-Item -Force (Join-Path $repo "README-FRIENDS.txt") (Join-Path $stageKino "README-FRIENDS.txt")
 Copy-Item -Force (Join-Path $repo "THIRD-PARTY-LICENSES.txt") (Join-Path $stageKino "THIRD-PARTY-LICENSES.txt")
 Copy-Item -Force (Join-Path $repo "LICENSE") (Join-Path $stageKino "LICENSE")
