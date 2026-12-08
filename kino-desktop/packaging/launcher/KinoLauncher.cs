@@ -8,8 +8,8 @@ using System.Text;
 [assembly: AssemblyTitle("Kino")]
 [assembly: AssemblyProduct("Kino")]
 [assembly: AssemblyDescription("Kino — Offline Video Player")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
 
 namespace KinoLauncher
 {
@@ -162,14 +162,59 @@ namespace KinoLauncher
                 return 4;
             }
 
-            string[] jars = Directory.GetFiles(appDir, "*.jar");
-            Array.Sort(jars, StringComparer.OrdinalIgnoreCase);
-            string classpath = string.Join(";", jars);
+            // Read authoritative classpath & main class from app\Kino.cfg so leftover JARs from previous
+            // versions can NEVER shadow the newly installed build. Fall back to *.jar only if Kino.cfg is absent.
+            string cfgPath = Path.Combine(appDir, "Kino.cfg");
+            string mainClassDot = "com.kino.desktop.MainKt";
+            string appVersion = "1.1.2";
+            var cfgClasspath = new List<string>();
+            var cfgJavaOpts = new List<string>();
+            if (File.Exists(cfgPath))
+            {
+                foreach (string rawLine in File.ReadAllLines(cfgPath, Encoding.UTF8))
+                {
+                    string line = rawLine.Trim();
+                    if (line.StartsWith("app.classpath=", StringComparison.Ordinal))
+                    {
+                        string val = line.Substring("app.classpath=".Length).Replace("$APPDIR", appDir);
+                        if (File.Exists(val)) cfgClasspath.Add(val);
+                    }
+                    else if (line.StartsWith("app.mainclass=", StringComparison.Ordinal))
+                    {
+                        string val = line.Substring("app.mainclass=".Length).Trim();
+                        if (!string.IsNullOrEmpty(val)) mainClassDot = val;
+                    }
+                    else if (line.StartsWith("java-options=", StringComparison.Ordinal))
+                    {
+                        string opt = line.Substring("java-options=".Length).Replace("$APPDIR", appDir);
+                        if (opt.StartsWith("-Djpackage.app-version=", StringComparison.Ordinal))
+                        {
+                            appVersion = opt.Substring("-Djpackage.app-version=".Length).Trim();
+                        }
+                        else if (!string.IsNullOrEmpty(opt))
+                        {
+                            cfgJavaOpts.Add(opt);
+                        }
+                    }
+                }
+            }
+
+            string classpath;
+            if (cfgClasspath.Count > 0)
+            {
+                classpath = string.Join(";", cfgClasspath);
+            }
+            else
+            {
+                string[] jars = Directory.GetFiles(appDir, "*.jar");
+                Array.Sort(jars, StringComparer.OrdinalIgnoreCase);
+                classpath = string.Join(";", jars);
+            }
 
             var jvmOpts = new List<string>
             {
                 "-Djava.class.path=" + classpath,
-                "-Djpackage.app-version=1.0.0",
+                "-Djpackage.app-version=" + appVersion,
                 "-Djpackage.app-path=" + exePath,
                 "-Dkino.launch.epochMs=" + launchEpochMs,
                 "-Dcompose.application.resources.dir=" + Path.Combine(appDir, "resources"),
@@ -179,6 +224,10 @@ namespace KinoLauncher
                 "-Dsun.jnu.encoding=UTF-8",
                 "-Dfile.encoding=UTF-8"
             };
+            foreach (string opt in cfgJavaOpts)
+            {
+                if (!jvmOpts.Contains(opt)) jvmOpts.Add(opt);
+            }
 
             string extraOpts = Environment.GetEnvironmentVariable("KINO_JVM_OPTS");
             if (!string.IsNullOrWhiteSpace(extraOpts))
@@ -232,7 +281,7 @@ namespace KinoLauncher
                 var exceptionOccurred = GetVTableFn<ExceptionOccurredFn>(env, IDX_EXCEPTION_OCCURRED);
                 var exceptionDescribe = GetVTableFn<ExceptionDescribeFn>(env, IDX_EXCEPTION_DESCRIBE);
 
-                IntPtr mainClass = findClass(env, AllocUtf8("com/kino/desktop/MainKt", allocs));
+                IntPtr mainClass = findClass(env, AllocUtf8(mainClassDot.Replace('.', '/'), allocs));
                 if (mainClass == IntPtr.Zero)
                 {
                     exceptionDescribe(env);

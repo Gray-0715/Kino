@@ -1,6 +1,6 @@
 ; Kino Desktop — Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kino"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.2"
 #define MyAppPublisher "Kino"
 #define MyAppExeName "Kino.exe"
 
@@ -25,6 +25,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -33,6 +36,15 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
 Name: "openwith"; Description: "Add ""Open with Kino"" to File Explorer right-click menu (keeps your current default player)"; GroupDescription: "Windows integration:"
 Name: "torrenthandler"; Description: "Register Kino as a magnet: and .torrent handler in Windows Default Apps (per-user)"; GroupDescription: "Windows integration:"
+
+[InstallDelete]
+; Purge previous build JARs, runtime, and native DLLs before copying new build so stale JARs can never linger.
+; Never touches %APPDATA%\Kino (library DB, watch history, settings, or downloads).
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
+Type: filesandordirs; Name: "{app}\licenses"
+Type: files; Name: "{app}\libmpv-2.dll"
+Type: files; Name: "{app}\libtorrent4j.dll"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -86,3 +98,14 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Ensure any running Kino.exe (including tray/background downloads instance) exits before replacing files. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Kino.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Result := '';
+end;

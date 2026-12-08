@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.File
+import java.time.LocalDate
 
 plugins {
     kotlin("jvm") version "2.3.20"
@@ -9,7 +10,19 @@ plugins {
 }
 
 group = "com.kino.desktop"
-version = "1.1.1"
+version = "1.1.2"
+
+fun resolveGitShortSha(): String = runCatching {
+    val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val out = proc.inputStream.bufferedReader().readText().trim()
+    if (proc.waitFor() == 0 && out.matches(Regex("^[0-9a-fA-F]{6,12}$"))) out else "dev"
+}.getOrDefault("dev")
+
+val kinoGitSha = resolveGitShortSha()
+val kinoBuildDate = LocalDate.now().toString()
 
 // Keep build directory outside OneDrive to avoid file-lock and sync thrashing.
 val externalBuildRoot = System.getenv("LOCALAPPDATA")
@@ -42,6 +55,24 @@ kotlin {
     jvmToolchain(21)
 }
 
+val generateBuildInfo by tasks.registering {
+    val outDir = layout.buildDirectory.dir("generated/kino-build-info")
+    outputs.dir(outDir)
+    inputs.property("version", project.version.toString())
+    inputs.property("gitSha", kinoGitSha)
+    inputs.property("buildDate", kinoBuildDate)
+    doLast {
+        val f = outDir.get().file("kino-build-info.properties").asFile
+        f.parentFile.mkdirs()
+        f.writeText("version=${project.version}\ngitSha=$kinoGitSha\nbuildDate=$kinoBuildDate\n")
+    }
+}
+
+tasks.named<ProcessResources>("processResources") {
+    dependsOn(generateBuildInfo)
+    from(layout.buildDirectory.dir("generated/kino-build-info"))
+}
+
 tasks.withType<Test> {
     useJUnit()
 }
@@ -55,7 +86,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Kino"
-            packageVersion = "1.1.1"
+            packageVersion = "1.1.2"
             description = "Kino — Offline Video Player"
             vendor = "Kino"
             copyright = "GPLv3"

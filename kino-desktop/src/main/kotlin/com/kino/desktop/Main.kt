@@ -39,6 +39,7 @@ import com.kino.desktop.data.tmdb.TmdbMetadataFetcher
 import com.kino.desktop.data.torrent.DesktopTorrentEngine
 import com.kino.desktop.domain.model.HomeLibraryData
 import com.kino.desktop.domain.parser.FilenameParser
+import com.kino.desktop.platform.BuildInfo
 import com.kino.desktop.platform.KinoSystemTray
 import com.kino.desktop.platform.SingleInstanceBridge
 import com.kino.desktop.platform.WindowsIntegration
@@ -202,9 +203,9 @@ fun main(args: Array<String>) {
             cliOpenFiles.size > 1 -> "FILES:${cliOpenFiles.joinToString("\t") { it.absolutePath }}"
             cliOpenFiles.size == 1 -> "FILE:${cliOpenFiles.first().absolutePath}"
             cliResumeFp != null -> "RESUME:$cliResumeFp"
-            else -> null
+            else -> "FOCUS"
         }
-        if (handoffMsg != null && ipc.trySendToExistingInstance(handoffMsg)) {
+        if (ipc.coordinateWithExistingInstance(BuildInfo.BUILD_ID, handoffMsg)) {
             return
         }
     }
@@ -456,8 +457,12 @@ fun main(args: Array<String>) {
 
             if (qaScreenshotsDir == null && !smokeTestMode) {
                 torrentEngine.startAsync()
-                ipc.startServer { msg ->
+                ipc.startServer(BuildInfo.BUILD_ID) { msg ->
                     SwingUtilities.invokeLater {
+                        if (msg == "QUIT_FOR_UPGRADE") {
+                            shutdownApp(pauseTorrentsFirst = false)
+                            return@invokeLater
+                        }
                         if (isHiddenInTray) {
                             isHiddenInTray = false
                             systemTray.hide()
@@ -469,6 +474,7 @@ fun main(args: Array<String>) {
                             w.requestFocus()
                         }
                         when {
+                            msg == "FOCUS" -> Unit
                             msg.startsWith("TORRENT:") -> {
                                 val payload = msg.removePrefix("TORRENT:").trim()
                                 if (payload.isNotBlank()) {

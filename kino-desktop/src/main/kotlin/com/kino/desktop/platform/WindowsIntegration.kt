@@ -692,35 +692,78 @@ class WindowsMediaKeyListener(
 }
 
 /**
- * Single-instance IPC over loopback so opening a video via "Open with Kino" or clicking a
- * Jump List item forwards directly to the already-running Kino window instead of spawning duplicates.
+ * Single-instance IPC over loopback so opening a video via "Open with Kino", clicking a
+ * Jump List item, or launching a magnet forwards to the running Kino window.
+ *
+ * Build-aware: if a launch comes from a different build ID (e.g. after upgrading), it sends
+ * `QUIT_FOR_UPGRADE` to the older running instance, waits for it to exit cleanly, and takes over.
  */
 class SingleInstanceBridge(private val dataDir: File = AppPaths.dataDir) {
     private val portFile = File(dataDir, "instance.port")
     private var server: ServerSocket? = null
 
-    fun trySendToExistingInstance(payload: String): Boolean {
-        if (!portFile.isFile) return false
-        val port = portFile.readText().trim().toIntOrNull() ?: return false
-        return runCatching {
-            Socket(InetAddress.getLoopbackAddress(), port).use { sock ->
-                sock.soTimeout = 1000
-                sock.getOutputStream().bufferedWriter(Charsets.UTF_8).use { w ->
-                    w.write(payload)
-                    w.newLine()
-                    w.flush()
-                }
-            }
-            true
-        }.getOrDefault(false)
+    private fun readInstanceInfo(): Pair<Int, String?>? {
+        if (!portFile.isFile) return null
+        val raw = runCatching { portFile.readText(Charsets.UTF_8).trim() }.getOrNull().orEmpty()
+        if (raw.isBlank()) return null
+        val parts = raw.split("|", limit = 2)
+        val port = parts[0].toIntOrNull() ?: return null
+        val buildId = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
+        return port to buildId
     }
 
-    fun startServer(onMessage: (String) -> Unit) {
+    private fun sendRaw(port: Int, payload: String): Boolean = runCatching {
+        Socket(InetAddress.getLoopbackAddress(), port).use { sock ->
+            sock.soTimeout = 1000
+            sock.getOutputStream().bufferedWriter(Charsets.UTF_8).use { w ->
+                w.write(payload)
+                w.newLine()
+                w.flush()
+            }
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun isPortAlive(port: Int): Boolean = runCatching {
+        Socket(InetAddress.getLoopbackAddress(), port).use { true }
+    }.getOrDefault(false)
+
+    fun trySendToExistingInstance(payload: String): Boolean {
+        val (port, _) = readInstanceInfo() ?: return false
+        return sendRaw(port, payload)
+    }
+
+    /**
+     * Coordinates startup with an already-running instance:
+     * - Same buildId: forwards [payload] and returns `true` (caller should exit).
+     * - Different (or legacy/missing) buildId: requests `QUIT_FOR_UPGRADE`, waits up to 3s for exit,
+     *   and returns `false` so the new build takes over cleanly.
+     * - No live listener: cleans stale portFile and returns `false`.
+     */
+    fun coordinateWithExistingInstance(myBuildId: String, payload: String): Boolean {
+        val (port, existingBuildId) = readInstanceInfo() ?: return false
+        if (existingBuildId == myBuildId) {
+            return sendRaw(port, payload)
+        }
+        if (!sendRaw(port, "QUIT_FOR_UPGRADE")) {
+            runCatching { portFile.delete() }
+            return false
+        }
+        // Wait up to 3s for the older instance to persist state and close its socket
+        val deadline = System.currentTimeMillis() + 3000L
+        while (System.currentTimeMillis() < deadline) {
+            if (!portFile.isFile || !isPortAlive(port)) break
+            runCatching { Thread.sleep(100) }
+        }
+        return false
+    }
+
+    fun startServer(buildId: String = BuildInfo.BUILD_ID, onMessage: (String) -> Unit) {
         runCatching {
             val srv = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
             server = srv
             portFile.parentFile?.mkdirs()
-            portFile.writeText(srv.localPort.toString())
+            portFile.writeText("${srv.localPort}|$buildId", Charsets.UTF_8)
             Thread({
                 while (!srv.isClosed) {
                     runCatching {

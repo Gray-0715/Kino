@@ -663,7 +663,10 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Kino ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Kino · Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.GIT_SHA}, ${BuildConfig.BUILD_DATE})",
+                                style = MaterialTheme.typography.titleMedium
+                            )
                             Text(
                                 "Offline local video player · Zero ads, zero tracking",
                                 style = MaterialTheme.typography.bodySmall,

@@ -1,5 +1,15 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.LocalDate
 import java.util.Properties
+
+fun resolveGitShortSha(dir: java.io.File): String = runCatching {
+    val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+        .directory(dir)
+        .redirectErrorStream(true)
+        .start()
+    val out = proc.inputStream.bufferedReader().readText().trim()
+    if (proc.waitFor() == 0 && out.matches(Regex("^[0-9a-fA-F]{6,12}$"))) out else "dev"
+}.getOrDefault("dev")
 
 plugins {
     alias(libs.plugins.android.application)
@@ -24,8 +34,11 @@ android {
         applicationId = "com.vela.player"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
+
+        buildConfigField("String", "GIT_SHA", "\"${resolveGitShortSha(rootProject.projectDir)}\"")
+        buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
