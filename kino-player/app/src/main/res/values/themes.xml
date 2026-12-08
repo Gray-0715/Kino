@@ -8,7 +8,7 @@
     </style>
 
     <style name="Theme.Vela.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#0A0A0D</item>
+        <item name="windowSplashScreenBackground">#000000</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
         <item name="postSplashScreenTheme">@style/Theme.Vela</item>
     </style>

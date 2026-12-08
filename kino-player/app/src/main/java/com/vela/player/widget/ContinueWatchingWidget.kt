@@ -184,6 +184,21 @@ internal fun LargeWidgetContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Box(
+                    modifier = GlanceModifier
+                        .size(40.dp)
+                        .cornerRadius(10.dp)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_launcher_foreground),
+                        contentDescription = "Kino",
+                        contentScale = ContentScale.Fit,
+                        modifier = GlanceModifier.size(36.dp)
+                    )
+                }
+                Spacer(GlanceModifier.height(6.dp))
                 Text(
                     text = "Kino",
                     style = TextStyle(

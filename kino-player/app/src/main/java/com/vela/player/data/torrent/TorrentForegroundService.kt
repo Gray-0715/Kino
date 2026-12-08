@@ -130,7 +130,7 @@ class TorrentForegroundService : Service() {
         val avgProgress = if (active.isNotEmpty()) (active.map { it.progress }.average() * 100.0).toInt().coerceIn(0, 100) else 0
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_notification_kino)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openPi)
