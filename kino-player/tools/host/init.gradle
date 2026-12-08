@@ -1,0 +1,13 @@
+gradle.beforeProject { p ->
+    p.plugins.withId('com.android.application') {
+        p.android.testOptions.unitTests.includeAndroidResources = true
+        p.android.sourceSets.test.kotlin.srcDir(p.file('../tools/host/src'))
+        p.dependencies.add('testImplementation','org.robolectric:robolectric:4.16.1')
+        p.tasks.withType(Test).configureEach {
+            maxHeapSize = '1024m'
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            systemProperty 'vela.preview.dir', p.file('build/reports/host-images').absolutePath
+            testLogging { events "failed"; exceptionFormat 'full' }
+        }
+    }
+}

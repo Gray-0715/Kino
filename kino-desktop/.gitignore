@@ -1,0 +1,12 @@
+.gradle/
+build/
+.idea/
+*.iml
+.DS_Store
+*.log
+output/
+!output/.gitkeep
+/native/
+/test-media/
+/portable.txt
+/data/

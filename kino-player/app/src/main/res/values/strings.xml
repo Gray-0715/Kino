@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Single source of truth for the app name — change here to rename the app -->
+    <string name="app_name">Kino</string>
+    <string name="widget_continue_description">Resume your latest series or movie in one tap.</string>
+    <string name="widget_compact_description">Compact Continue Watching shortcut.</string>
+</resources>

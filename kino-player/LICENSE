@@ -1,0 +1,14 @@
+Vela — Offline Android Video Player
+Copyright (c) 2026 Vela Contributors
+
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0-or-later)
+in compliance with bundled FFmpeg/NextLib media extensions.
+
+Full license text: https://www.gnu.org/licenses/gpl-3.0.html
+
+Third-party open-source components:
+- AndroidX / Jetpack Compose / Media3 / Room / Glance (Apache-2.0)
+- NextLib media3ext & mediainfo by Anil Beesetti (GPL-3.0)
+- libass-android (ass-media / ass-kt) by peerless2012 (MIT / ISC / LGPL)
+- Coil 3 (Apache-2.0)
+- juniversalchardet (MPL-1.1)

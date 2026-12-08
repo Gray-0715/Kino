@@ -1,0 +1,86 @@
+Kino Desktop — Third-Party Open-Source Licenses, Pinned Build & Source Notices
+===============================================================================
+
+Kino Desktop is licensed under the GNU General Public License v3.0 (GPL-3.0-or-later)
+in compliance with the bundled GPLv3 libmpv/FFmpeg binary.
+
+Verbatim license texts included in this distribution:
+- LICENSE                   (GNU General Public License v3.0)
+- licenses/GPL-3.0.txt      (GNU General Public License v3.0)
+- licenses/GPL-2.0.txt      (GNU General Public License v2.0)
+- licenses/LGPL-2.1.txt     (GNU Lesser General Public License v2.1)
+
+-------------------------------------------------------------------------------
+1. mpv / libmpv (libmpv-2.dll) — Pinned Build & Corresponding Source
+-------------------------------------------------------------------------------
+- Distributed binary: libmpv-2.dll (Windows x86_64)
+- File size:          123,031,552 bytes
+- SHA-256 checksum:   C9DF787DF3DA482524D5156819B5DBD348FC7DAA9B93F2D35F5DAD234B1EB1EA
+- Effective license:  GNU GPLv3 (GPLv2+ / GPLv3 mpv + GPLv3 FFmpeg configuration)
+- Upstream build:     shinchiro/mpv-winbuild-cmake, release 20261204 (x86_64)
+- Embedded versions reported by libmpv-2.dll:
+  * mpv:     v0.42.0-248-g97f1d5071
+             Configuration: -Ddefault_library=shared -Dprefer_static=true -Dlibmpv=true
+                            -Dlua=enabled -Djavascript=enabled -Dlibarchive=enabled
+                            -Dlibbluray=enabled -Ddvdnav=enabled -Duchardet=enabled
+                            -Drubberband=enabled -Dlcms2=enabled -Dvulkan=enabled
+                            -Dgl=enabled -Degl-angle=enabled -Dlibcurl=enabled
+             (GPL enabled by default in mpv meson configuration)
+  * FFmpeg:  N-129488-g2c28a8c9a (GPLv3 / LGPLv2.1+ components)
+  * libass:  0.17.5 (ISC License)
+  * Also statically linked into libmpv-2.dll: dav1d (BSD-2-Clause), libplacebo
+    (LGPL-2.1+), FreeType, HarfBuzz, FriBidi, Fontconfig, zimg, lcms2, zlib,
+    libbluray, libdvdnav, libarchive, uchardet, rubberband, shaderc/SPIRV-Cross.
+
+Corresponding Source & Build Recipes:
+- Release & binary provenance:
+  https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261204
+- Build scripts (including packages/ffmpeg.cmake and packages/mpv.cmake):
+  https://github.com/shinchiro/mpv-winbuild-cmake
+- mpv source commit (97f1d5071):
+  https://github.com/mpv-player/mpv/commit/97f1d5071
+- FFmpeg source commit (2c28a8c9a):
+  https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/2c28a8c9a
+
+-------------------------------------------------------------------------------
+2. Eclipse Temurin OpenJDK 21 Runtime (jlink minimal JRE in runtime\)
+-------------------------------------------------------------------------------
+- Version: 21.0.13 (Adoptium / Eclipse Temurin)
+- License: GNU GPLv2 with Classpath Exception (see runtime\legal\*)
+- Source:  https://adoptium.net / https://github.com/adoptium/temurin-build
+
+-------------------------------------------------------------------------------
+3. JetBrains Compose Multiplatform & Skiko / Skia
+-------------------------------------------------------------------------------
+- Version: Compose Multiplatform 1.10.0 / Skiko 0.9.37.3
+- License: Apache License 2.0 (Compose Multiplatform, Skiko) / BSD-3-Clause (Skia)
+- Source:  https://github.com/JetBrains/compose-multiplatform
+           https://github.com/JetBrains/skiko
+
+-------------------------------------------------------------------------------
+4. Kotlin Standard Library, Coroutines, Serialization
+-------------------------------------------------------------------------------
+- Version: Kotlin 2.3.20 / kotlinx-coroutines 1.10.2 / kotlinx-serialization 1.8.1
+- License: Apache License 2.0
+- Source:  https://github.com/JetBrains/kotlin
+
+-------------------------------------------------------------------------------
+5. sqlite-jdbc (Xerial) & SQLite
+-------------------------------------------------------------------------------
+- Version: sqlite-jdbc 3.54.1.0
+- License: Apache License 2.0 (sqlite-jdbc) / Public Domain (SQLite)
+- Source:  https://github.com/xerial/sqlite-jdbc
+
+-------------------------------------------------------------------------------
+6. Java Native Access (JNA & JNA Platform)
+-------------------------------------------------------------------------------
+- Version: 5.19.1
+- License: Dual-licensed Apache License 2.0 / GNU LGPLv2.1 (see licenses/LGPL-2.1.txt)
+- Source:  https://github.com/java-native-access/jna
+
+-------------------------------------------------------------------------------
+7. juniversalchardet (albfernandez)
+-------------------------------------------------------------------------------
+- Version: 2.5.2
+- License: Mozilla Public License 1.1 (MPL 1.1)
+- Source:  https://github.com/albfernandez/juniversalchardet

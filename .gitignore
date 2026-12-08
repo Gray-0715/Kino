@@ -1,0 +1,64 @@
+# Secrets & environment files
+.env
+*.env
+!.env.example
+*.key
+*.pem
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore/
+keystore.properties
+local.properties
+
+# Databases & local app data (anchored so Kotlin package directories named "data" are NEVER ignored)
+*.db
+*.sqlite
+*.sqlite3
+/kino-desktop/data/
+/kino-desktop/portable.txt
+/kino-desktop/test-media/
+/kino-desktop/native/
+/kino-player/test-media/
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
+*.temp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Python / Node / Virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+
+# Archives & binaries
+*.zip
+*.tar.gz
+*.7z
+*.rar
+*.apk
+*.aab
+*.exe
+*.msi
+
+# Gradle / Kotlin / IDE / Build outputs
+.gradle/
+.kotlin/
+.idea/
+*.iml
+/build/
+/kino-desktop/build/
+/kino-player/build/
+/kino-player/app/build/
+/kino-desktop/output/
+/kino-player/output/
+captures/
+.externalNativeBuild/
+.cxx/

@@ -1,0 +1,15 @@
+I'm continuing development of my personal offline Android video player app "Kino" (package `com.vela.player`) for my Samsung Galaxy S25 (Android 15+, One UI 7+, 120 Hz AMOLED) on my uni PC.
+
+Before making any changes, please read these files in this workspace to get full context:
+1. `HANDOFF_UNI_PC.md`
+2. `PROGRESS.md`
+3. `README.md`
+
+Important ground rules to always preserve:
+- Keep `applicationId` (`com.vela.player`), Kotlin package names, Room DB name/v1 schema (`vela_database`), DataStore name (`vela_settings`), and the local `keystore/` signing certificate intact so `adb install -r output/kino-release.apk` always upgrades in place without losing watch history, settings, or my saved TMDB API key.
+- Never print, log, or commit `keystore/` contents or passwords.
+- Remember NextLib's native frame extractors (`MediaThumbnailRetriever.getFrameAtTime` and `MediaInfo.getFrameAt`) take MICROSECONDS (`ms * 1000L`), not milliseconds.
+- Core playback (`VelaPlaybackService`), `ResumePolicy`, `VideoFingerprinter`, `FilenameParser`, `FolderSequenceResolver`, `SubtitleLocator`, and `TmdbMetadataFetcher` already work great — don't refactor them unless I specifically ask.
+- After code changes, verify with `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`, copy to `output/kino-release.apk`, and verify with `python tools/check_release.py output/kino-release.apk` (and use `--init-script tools/host/init.gradle :app:testDebugUnitTest --tests "qa.*"` to visually inspect rendered Compose/icon PNGs in `app/build/reports/host-images/`).
+
+First, check `local.properties` (update `sdk.dir` to match this PC's Android SDK if needed), confirm the toolchain (`java -version`, Gradle, Android SDK 36), and tell me you're ready for my next request (e.g., changing the app logo or adding new polish).
