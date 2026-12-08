@@ -86,6 +86,7 @@ import com.vela.player.ui.components.EditMediaMetadataSheet
 import com.vela.player.ui.components.NewBadge
 import com.vela.player.ui.components.PressScaleCard
 import com.vela.player.ui.components.VelaMediaImage
+import com.vela.player.ui.components.VelaPrimaryButton
 import com.vela.player.ui.components.sharedSeriesTransition
 import com.vela.player.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch

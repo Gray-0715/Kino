@@ -81,6 +81,7 @@ import com.vela.player.ui.components.NewBadge
 import com.vela.player.ui.components.PressScaleCard
 import com.vela.player.ui.components.VelaEmptyState
 import com.vela.player.ui.components.VelaMediaImage
+import com.vela.player.ui.components.VelaPrimaryButton
 import com.vela.player.ui.components.sharedSeriesTransition
 
 @OptIn(ExperimentalMaterial3Api::class)

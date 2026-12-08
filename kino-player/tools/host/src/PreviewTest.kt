@@ -270,6 +270,20 @@ class PreviewTest {
                 onDismiss = {}
             )
         }
+
+        // Downloads screen (rendered last to avoid DataStore contention across @Test methods)
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        val torrentEngine = AndroidTorrentEngine(c, prefs, Json { ignoreUnknownKeys = true })
+        val downloadsVm = DownloadsViewModel(torrentEngine)
+        render("downloads") {
+            DownloadsScreen(
+                incomingMagnetOrUri = null,
+                onIncomingConsumed = {},
+                onWatchFile = {},
+                bottomBarPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                viewModel = downloadsVm
+            )
+        }
     }
 
     @Test
@@ -357,20 +371,5 @@ class PreviewTest {
             splash.draw(this)
         }
         saveBitmap(splashBmp, "kino-splash-logo")
-    }
-
-    @Test
-    fun downloadsScreen() {
-        val engine = AndroidTorrentEngine(c, prefs, Json { ignoreUnknownKeys = true })
-        val vm = DownloadsViewModel(engine)
-        render("downloads") {
-            DownloadsScreen(
-                incomingMagnetOrUri = null,
-                onIncomingConsumed = {},
-                onWatchFile = {},
-                bottomBarPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                viewModel = vm
-            )
-        }
     }
 }
