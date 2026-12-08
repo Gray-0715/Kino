@@ -113,6 +113,80 @@ data class PersistedTorrentRecord(
     val addedAtMs: Long = System.currentTimeMillis()
 )
 
+data class TrackerDiagnostic(
+    val url: String,
+    val tier: Int,
+    val verified: Boolean,
+    val status: String
+)
+
+data class FilePriorityDiagnostic(
+    val index: Int,
+    val path: String,
+    val sizeBytes: Long,
+    val priorityValue: Int,
+    val priorityName: String
+)
+
+data class TorrentDiagnostics(
+    val infoHash: String,
+    val name: String,
+    val state: String,
+    val flagsSummary: String,
+    val sessionRunning: Boolean,
+    val sessionPaused: Boolean,
+    val errorText: String,
+    val savePath: String,
+    val savePathWritable: Boolean,
+    val listenPortSetting: Int,
+    val listenEndpoints: List<String>,
+    val dhtRunning: Boolean,
+    val dhtNodes: Long,
+    val seeds: Int,
+    val peers: Int,
+    val listSeeds: Int,
+    val listPeers: Int,
+    val downloadRateBps: Long,
+    val uploadRateBps: Long,
+    val downloadLimitKbps: Int,
+    val uploadLimitKbps: Int,
+    val maxActiveDownloads: Int,
+    val trackers: List<TrackerDiagnostic>,
+    val filePriorities: List<FilePriorityDiagnostic>,
+    val recentLogs: List<String>
+) {
+    fun formatReport(): String = buildString {
+        appendLine("=== Kino Torrent Diagnostics (Windows) ===")
+        appendLine("Name: $name")
+        appendLine("InfoHash: $infoHash")
+        appendLine("State: $state")
+        appendLine("Flags: $flagsSummary")
+        appendLine("Session: running=$sessionRunning, paused=$sessionPaused")
+        appendLine("Error: $errorText")
+        appendLine("Save Path: $savePath (writable=$savePathWritable)")
+        appendLine("Listen Port Setting: $listenPortSetting")
+        appendLine("Listen Endpoints (${listenEndpoints.size}): ${if (listenEndpoints.isEmpty()) "none" else listenEndpoints.joinToString(", ")}")
+        appendLine("DHT: running=$dhtRunning, nodes=$dhtNodes")
+        appendLine("Peers/Seeds: seeds=$seeds (swarm $listSeeds), peers=$peers (swarm $listPeers)")
+        appendLine("Rates: DL=${TorrentFormatters.formatSpeed(downloadRateBps)}, UL=${TorrentFormatters.formatSpeed(uploadRateBps)}")
+        appendLine("Limits: DL=${if (downloadLimitKbps <= 0) "unlimited" else "${downloadLimitKbps} KB/s"}, UL=${if (uploadLimitKbps <= 0) "unlimited" else "${uploadLimitKbps} KB/s"}, maxActive=$maxActiveDownloads")
+        appendLine()
+        appendLine("--- Trackers (${trackers.size}) ---")
+        if (trackers.isEmpty()) appendLine("(none)")
+        else trackers.forEach { t -> appendLine("[T${t.tier}${if (t.verified) " OK" else ""}] ${t.url} -> ${t.status}") }
+        appendLine()
+        appendLine("--- File Priorities (${filePriorities.count { it.priorityValue > 0 }}/${filePriorities.size} active) ---")
+        if (filePriorities.isEmpty()) appendLine("(metadata pending)")
+        else filePriorities.take(30).forEach { f ->
+            appendLine("#${f.index} [prio=${f.priorityValue} ${f.priorityName}] ${f.path} (${TorrentFormatters.formatBytes(f.sizeBytes)})")
+        }
+        if (filePriorities.size > 30) appendLine("... (${filePriorities.size - 30} more files)")
+        appendLine()
+        appendLine("--- Recent Logs (${recentLogs.size}) ---")
+        recentLogs.forEach { appendLine(it) }
+    }
+}
+
 object TorrentFormatters {
     fun formatBytes(bytes: Long): String {
         if (bytes <= 0L) return "0 B"

@@ -38,6 +38,7 @@ import com.vela.player.data.torrent.*
 import com.vela.player.ui.components.AnimatedProgressBar
 import com.vela.player.ui.components.VelaPrimaryButton
 import com.vela.player.ui.theme.VelaRedGlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
@@ -61,6 +62,8 @@ fun DownloadsScreen(
     var showMagnetDialog by remember { mutableStateOf(false) }
     var magnetInput by remember { mutableStateOf("") }
     var removeTarget by remember { mutableStateOf<TorrentItemUi?>(null) }
+    var diagTargetHash by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -182,6 +185,31 @@ fun DownloadsScreen(
                 Spacer(Modifier.height(6.dp))
             }
 
+            if (stats.waitingForWifi) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Paused · Waiting for Wi-Fi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFBBF24),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.setWifiOnly(false) }) {
+                            Text("Allow mobile data", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
             if (torrents.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(28.dp),
@@ -259,6 +287,7 @@ fun DownloadsScreen(
                                 viewModel.resume(item.infoHash)
                             },
                             onRemove = { removeTarget = item },
+                            onDiagnostics = { diagTargetHash = item.infoHash },
                             onWatchNow = {
                                 val vp = item.primaryVideoPath
                                 if (vp != null && File(vp).isFile) {
@@ -368,6 +397,163 @@ fun DownloadsScreen(
             }
         )
     }
+
+    diagTargetHash?.let { targetHash ->
+        var diag by remember(targetHash) { mutableStateOf<TorrentDiagnostics?>(null) }
+        LaunchedEffect(targetHash) {
+            while (true) {
+                diag = viewModel.getDiagnostics(targetHash)
+                kotlinx.coroutines.delay(1500L)
+            }
+        }
+        Dialog(onDismissRequest = { diagTargetHash = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)
+            ) {
+                val d = diag
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Torrent Diagnostics", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                d?.name ?: targetHash,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { diagTargetHash = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close")
+                        }
+                    }
+
+                    if (d == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            item {
+                                Text("State: ${d.state} · Flags: ${d.flagsSummary}", style = MaterialTheme.typography.bodySmall)
+                                Text("Session: running=${d.sessionRunning}, paused=${d.sessionPaused}", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Network: wifiOnly=${d.wifiOnlySetting}, onWifi=${d.onWifi}, waiting=${d.waitingForWifi}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (d.waitingForWifi) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Storage: allFiles=${d.allFilesAccess}, writable=${d.savePathWritable}\nPath: ${d.savePath}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (!d.savePathWritable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Error: ${d.errorText}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (d.errorText != "None") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "Listen Port: ${d.listenPortSetting} · Endpoints (${d.listenEndpoints.size}): ${d.listenEndpoints.take(3).joinToString(", ").ifBlank { "none" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "DHT: running=${d.dhtRunning}, nodes=${d.dhtNodes} · Seeds ${d.seeds} (${d.listSeeds}) · Peers ${d.peers} (${d.listPeers})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    "Limits: DL=${if (d.downloadLimitKbps <= 0) "unlimited" else "${d.downloadLimitKbps} KB/s"}, UL=${if (d.uploadLimitKbps <= 0) "unlimited" else "${d.uploadLimitKbps} KB/s"}, maxActive=${d.maxActiveDownloads}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Trackers (${d.trackers.size})", style = MaterialTheme.typography.titleSmall)
+                            }
+                            if (d.trackers.isEmpty()) {
+                                item { Text("No trackers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            } else {
+                                items(d.trackers) { tr ->
+                                    Text(
+                                        "[T${tr.tier}${if (tr.verified) " OK" else ""}] ${tr.url} -> ${tr.status}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "File Priorities (${d.filePriorities.count { it.priorityValue > 0 }}/${d.filePriorities.size} active)",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            items(d.filePriorities.take(12)) { fp ->
+                                Text(
+                                    "#${fp.index} [${fp.priorityValue}:${fp.priorityName}] ${File(fp.path).name}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (fp.priorityValue == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Recent Logs (${d.recentLogs.size})", style = MaterialTheme.typography.titleSmall)
+                            }
+                            items(d.recentLogs.takeLast(25)) { line ->
+                                Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.forceReannounce(targetHash)
+                                scope.launch { snackbarHostState.showSnackbar("Re-announced to trackers & DHT") }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Reannounce", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            enabled = d != null,
+                            onClick = {
+                                val report = d?.formatReport() ?: return@Button
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Kino Torrent Diagnostics", report))
+                                scope.launch { snackbarHostState.showSnackbar("Diagnostics & logs copied") }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy logs", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -376,6 +562,7 @@ private fun AndroidTorrentCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
+    onDiagnostics: () -> Unit,
     onWatchNow: () -> Unit,
     onEnableSequential: () -> Unit
 ) {
@@ -423,6 +610,9 @@ private fun AndroidTorrentCard(
                 val isPaused = item.state == TorrentState.PAUSED || item.state == TorrentState.COMPLETED
                 IconButton(onClick = if (isPaused) onResume else onPause) {
                     Icon(if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null)
+                }
+                IconButton(onClick = onDiagnostics) {
+                    Icon(Icons.Rounded.Info, contentDescription = "Diagnostics", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onRemove) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)

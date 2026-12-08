@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.vela.player.MainActivity
@@ -37,6 +39,44 @@ class TorrentForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var monitorJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private fun acquireLocks() {
+        runCatching {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Kino:TorrentDownload")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L) // 4h safety cap
+            }
+        }
+        runCatching {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "Kino:TorrentWifi")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -75,12 +115,23 @@ class TorrentForegroundService : Service() {
                     it.state == TorrentState.DOWNLOADING ||
                         it.state == TorrentState.FETCHING_METADATA ||
                         it.state == TorrentState.CHECKING ||
+                        it.state == TorrentState.QUEUED ||
                         it.state == TorrentState.SEEDING
+                } || (st.waitingForWifi && list.any {
+                    it.state != TorrentState.PAUSED &&
+                        it.state != TorrentState.COMPLETED &&
+                        it.state != TorrentState.ERROR
+                })
+                if (hasWorking && !st.waitingForWifi) {
+                    acquireLocks()
+                } else {
+                    releaseLocks()
                 }
                 nm.notify(NOTIFICATION_ID, buildNotification(list, st))
                 if (!hasWorking) {
                     idleTicks++
-                    if (idleTicks >= 6) {
+                    if (idleTicks >= 10) {
+                        releaseLocks()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                         break
@@ -159,6 +210,7 @@ class TorrentForegroundService : Service() {
 
     override fun onDestroy() {
         monitorJob?.cancel()
+        releaseLocks()
         scope.cancel()
         super.onDestroy()
     }

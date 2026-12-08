@@ -17,6 +17,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.MoveFlags
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionHandle
@@ -28,8 +29,10 @@ import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
+import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.FileErrorAlert
 import org.libtorrent4j.alerts.MetadataReceivedAlert
 import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.alerts.StorageMovedAlert
@@ -40,6 +43,8 @@ import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.net.URLDecoder
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -109,6 +114,31 @@ class DesktopTorrentEngine(
 
     private val records = ConcurrentHashMap<String, PersistedTorrentRecord>()
     private val sortedHashes = ConcurrentHashMap.newKeySet<String>()
+    private val logLock = Any()
+    private val recentLogs = ArrayDeque<String>(256)
+    private val logTimeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    private fun logDiag(message: String) {
+        val ts = runCatching { LocalTime.now().format(logTimeFmt) }.getOrDefault("--:--:--")
+        val line = "[$ts] $message"
+        synchronized(logLock) {
+            if (recentLogs.size >= 240) recentLogs.removeFirst()
+            recentLogs.addLast(line)
+        }
+        println("[KinoTorrent] $line")
+    }
+
+    private fun snapshotLogs(): List<String> = synchronized(logLock) { recentLogs.toList() }
+
+    private fun isDirectoryWritable(dir: File): Boolean = runCatching {
+        if (!dir.exists() && !dir.mkdirs()) return false
+        if (!dir.isDirectory) return false
+        val probe = File(dir, ".kino_write_probe_${System.nanoTime()}")
+        probe.writeBytes(byteArrayOf(0x4B))
+        val ok = probe.isFile
+        probe.delete()
+        ok
+    }.getOrDefault(false)
 
     private val _torrents = MutableStateFlow<List<TorrentItemUi>>(emptyList())
     val torrents: StateFlow<List<TorrentItemUi>> = _torrents.asStateFlow()
@@ -135,11 +165,14 @@ class DesktopTorrentEngine(
                 val sp = buildSettingsPack(preferencesRepository.current().torrent)
                 s.addListener(alertListener)
                 s.start(SessionParams(sp))
+                if (!s.isDhtRunning) runCatching { s.startDht() }
+                logDiag("Session started (dht=${s.isDhtRunning}, paused=${s.isPaused}, port=${preferencesRepository.current().torrent.listenPort})")
                 restorePersistedTorrents()
                 _stats.value = _stats.value.copy(engineReady = true, engineError = null)
                 startPolling()
                 observeSettingsChanges()
             }.onFailure { err ->
+                logDiag("Session start failed: ${err.message ?: err.javaClass.simpleName}")
                 _stats.value = _stats.value.copy(
                     engineReady = false,
                     engineError = "Torrent engine unavailable: ${err.message ?: err.javaClass.simpleName}"
@@ -149,14 +182,29 @@ class DesktopTorrentEngine(
     }
 
     private fun buildSettingsPack(cfg: TorrentSettings): SettingsPack {
-        val sp = SettingsPack.defaultSettings()
+        // Use a delta SettingsPack() (NEVER SettingsPack.defaultSettings()) so applySettings()
+        // preserves SessionManager's alert_mask and explicit DHT bootstrap nodes.
+        val sp = SettingsPack()
         sp.setEnableDht(true)
+        sp.setDhtBootstrapNodes(DHT_BOOTSTRAP_NODES)
         sp.setEnableLsd(true)
         sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true)
         sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.enable_outgoing_tcp.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.listen_system_port_fallback.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+        sp.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), settings_pack.enc_policy.pe_enabled.swigValue())
+        sp.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), settings_pack.enc_policy.pe_enabled.swigValue())
         sp.downloadRateLimit(if (cfg.downloadLimitKbps > 0) cfg.downloadLimitKbps * 1024 else 0)
         sp.uploadRateLimit(if (cfg.uploadLimitKbps > 0) cfg.uploadLimitKbps * 1024 else 0)
-        sp.activeDownloads(cfg.maxActiveDownloads.coerceIn(1, 20))
+        val maxActive = cfg.maxActiveDownloads.coerceIn(1, 20)
+        sp.activeDownloads(maxActive)
+        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), maxOf(5, maxActive))
+        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), maxOf(20, maxActive * 4))
         val port = cfg.listenPort.coerceIn(1024, 65535)
         sp.listenInterfaces("0.0.0.0:$port,[::]:$port")
         return sp
@@ -304,7 +352,13 @@ class DesktopTorrentEngine(
         runCatching {
             val mgr = requireSession()
             require(mgr.isRunning) { "Torrent engine is not running." }
-            destinationDir.mkdirs()
+            if (mgr.isPaused) {
+                runCatching { mgr.resume() }
+                logDiag("Resumed paused session before starting download")
+            }
+            require(isDirectoryWritable(destinationDir)) {
+                "Save folder is not writable: ${destinationDir.absolutePath}"
+            }
 
             val flags: torrent_flags_t = if (sequential) {
                 TorrentFlags.SEQUENTIAL_DOWNLOAD
@@ -312,44 +366,225 @@ class DesktopTorrentEngine(
                 torrent_flags_t()
             }
 
+            val magnetUri = preview.sourceUriOrPath.takeIf { it.startsWith("magnet:?", ignoreCase = true) }
+            val magnetTrackers = magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+
             val bytes = preview.torrentBytes
             val finalHash: String
+            var appliedPriorities: Array<Priority>? = null
             if (bytes != null && bytes.isNotEmpty()) {
                 val ti = TorrentInfo.bdecode(bytes)
                 finalHash = ti.infoHash().toHex().lowercase(Locale.ROOT)
                 val torrentCopy = torrentFileFor(finalHash)
                 torrentCopy.writeBytes(bytes)
 
+                // Remove any stale temporary handle left over by fetchMagnet (which carries UPLOAD_MODE | STOP_WHEN_READY)
+                val stale = findHandle(finalHash)
+                if (stale != null && (!records.containsKey(finalHash) ||
+                        stale.getFlags().and_(TorrentFlags.UPLOAD_MODE).non_zero() ||
+                        stale.getFlags().and_(TorrentFlags.STOP_WHEN_READY).non_zero())
+                ) {
+                    logDiag("Removing stale pre-fetch handle for $finalHash before starting download")
+                    runCatching { mgr.remove(stale) }
+                    delay(150)
+                }
+
                 val priorities = Array(ti.numFiles()) { idx ->
                     if (selectedFileIndices.isEmpty() || idx in selectedFileIndices) Priority.DEFAULT else Priority.IGNORE
                 }
+                appliedPriorities = priorities
                 val resumeFile = resumeFileFor(finalHash).takeIf { it.isFile }
+                records[finalHash] = PersistedTorrentRecord(
+                    infoHash = finalHash,
+                    name = preview.name,
+                    magnetUri = magnetUri,
+                    savePath = destinationDir.absolutePath,
+                    autoSort = autoSort,
+                    autoSortStatus = AutoSortStatus.NONE,
+                    sequential = sequential,
+                    pausedByUser = false,
+                    ratioStopped = false,
+                    addedAtMs = System.currentTimeMillis()
+                )
                 mgr.download(ti, destinationDir, resumeFile, priorities, null, flags)
-                if (sequential) {
-                    delay(150)
-                    findHandle(finalHash)?.let { prioritizeVideoEndpoints(it, ti) }
-                }
+                logDiag("Added torrent ${preview.name} ($finalHash) to ${destinationDir.absolutePath} (${priorities.count { it != Priority.IGNORE }}/${priorities.size} files, +${magnetTrackers.size} magnet trackers)")
             } else {
                 finalHash = preview.infoHash.lowercase(Locale.ROOT)
+                records[finalHash] = PersistedTorrentRecord(
+                    infoHash = finalHash,
+                    name = preview.name,
+                    magnetUri = magnetUri,
+                    savePath = destinationDir.absolutePath,
+                    autoSort = autoSort,
+                    autoSortStatus = AutoSortStatus.NONE,
+                    sequential = sequential,
+                    pausedByUser = false,
+                    ratioStopped = false,
+                    addedAtMs = System.currentTimeMillis()
+                )
                 mgr.download(preview.sourceUriOrPath, destinationDir, flags)
+                logDiag("Added magnet ${preview.name} ($finalHash) to ${destinationDir.absolutePath} (${magnetTrackers.size} magnet trackers)")
             }
 
-            records[finalHash] = PersistedTorrentRecord(
-                infoHash = finalHash,
-                name = preview.name,
-                magnetUri = preview.sourceUriOrPath.takeIf { it.startsWith("magnet:?", ignoreCase = true) },
-                savePath = destinationDir.absolutePath,
-                autoSort = autoSort,
-                autoSortStatus = AutoSortStatus.NONE,
-                sequential = sequential,
-                pausedByUser = false,
-                ratioStopped = false,
-                addedAtMs = System.currentTimeMillis()
-            )
+            // Wait briefly for async_add_torrent to register handle, then enforce active flags + magnet trackers + priorities
+            var handle: TorrentHandle? = null
+            repeat(12) {
+                handle = findHandle(finalHash)
+                if (handle != null) return@repeat
+                delay(75)
+            }
+            handle?.let { h ->
+                ensureActiveAndInjectTrackers(h, magnetTrackers, appliedPriorities, sequential)
+            }
+
             saveManifest()
             refreshSnapshot()
             finalHash
         }
+    }
+
+    private fun ensureActiveAndInjectTrackers(
+        handle: TorrentHandle,
+        extraTrackers: List<String>,
+        priorities: Array<Priority>?,
+        sequential: Boolean
+    ) {
+        if (!handle.isValid) return
+        runCatching {
+            if (extraTrackers.isNotEmpty()) {
+                val existing = handle.trackers().map { it.url().trim() }.toSet()
+                var injected = 0
+                for (url in extraTrackers) {
+                    if (url !in existing) {
+                        handle.addTracker(AnnounceEntry(url))
+                        injected++
+                    }
+                }
+                if (injected > 0) logDiag("Injected $injected magnet tracker(s) into ${handle.infoHash().toHex().take(8)}")
+            }
+            if (priorities != null) {
+                handle.prioritizeFiles(priorities)
+            }
+            handle.unsetFlags(TorrentFlags.UPLOAD_MODE)
+            handle.unsetFlags(TorrentFlags.STOP_WHEN_READY)
+            handle.unsetFlags(TorrentFlags.PAUSED)
+            handle.setFlags(TorrentFlags.AUTO_MANAGED)
+            if (sequential) {
+                handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                handle.torrentFile()?.let { prioritizeVideoEndpoints(handle, it) }
+            }
+            handle.resume()
+            handle.forceReannounce(0, -1, TorrentHandle.IGNORE_MIN_INTERVAL)
+            handle.forceDHTAnnounce()
+        }.onFailure { err ->
+            logDiag("ensureActiveAndInjectTrackers failed: ${err.message}")
+        }
+    }
+
+    fun forceReannounce(infoHash: String) {
+        appScope.launch(Dispatchers.IO) {
+            val h = findHandle(infoHash) ?: return@launch
+            val rec = records[infoHash]
+            val trackers = rec?.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+            ensureActiveAndInjectTrackers(h, trackers, null, rec?.sequential == true)
+            logDiag("Manual forceReannounce triggered for ${infoHash.take(8)}")
+            refreshSnapshot()
+        }
+    }
+
+    fun getDiagnostics(infoHash: String): TorrentDiagnostics {
+        val mgr = sessionRef
+        val cfg = preferencesRepository.current().torrent
+        val rec = records[infoHash.lowercase(Locale.ROOT)]
+        val h = findHandle(infoHash)
+        val st = runCatching { h?.status() }.getOrNull()
+        val savePath = runCatching { h?.savePath()?.takeIf { it.isNotBlank() } }.getOrNull() ?: rec?.savePath.orEmpty()
+        val writable = savePath.isNotBlank() && isDirectoryWritable(File(savePath))
+
+        val flagsSummary = if (st != null) {
+            val f = st.flags()
+            buildList {
+                if (f.and_(TorrentFlags.PAUSED).non_zero()) add("PAUSED")
+                if (f.and_(TorrentFlags.AUTO_MANAGED).non_zero()) add("AUTO_MANAGED")
+                if (f.and_(TorrentFlags.SEQUENTIAL_DOWNLOAD).non_zero()) add("SEQUENTIAL")
+                if (f.and_(TorrentFlags.UPLOAD_MODE).non_zero()) add("UPLOAD_MODE")
+                if (f.and_(TorrentFlags.STOP_WHEN_READY).non_zero()) add("STOP_WHEN_READY")
+                if (f.and_(TorrentFlags.SEED_MODE).non_zero()) add("SEED_MODE")
+            }.ifEmpty { listOf("NONE") }.joinToString(", ")
+        } else "HANDLE_NOT_FOUND"
+
+        val trackerDiags = runCatching {
+            h?.trackers().orEmpty().map { tr ->
+                val epSummaries = tr.endpoints().mapNotNull { ep ->
+                    val ih = ep.infohashV1()
+                    val msg = ih.message().orEmpty().trim()
+                    when {
+                        ih.isWorking -> "working"
+                        ih.updating() -> "updating..."
+                        msg.isNotBlank() -> "error (fails=${ih.fails()}): $msg"
+                        ih.fails() > 0 -> "failed (${ih.fails()}x)"
+                        else -> null
+                    }
+                }.distinct()
+                TrackerDiagnostic(
+                    url = tr.url(),
+                    tier = tr.tier(),
+                    verified = tr.isVerified,
+                    status = epSummaries.ifEmpty { listOf("pending") }.joinToString(" | ")
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val filePrios = runCatching {
+            val ti = h?.torrentFile()
+            val prios = h?.filePriorities()
+            if (ti != null && ti.isValid && prios != null) {
+                val fs = ti.files()
+                (0 until minOf(fs.numFiles(), prios.size)).map { idx ->
+                    val p = prios[idx]
+                    FilePriorityDiagnostic(
+                        index = idx,
+                        path = fs.filePath(idx),
+                        sizeBytes = fs.fileSize(idx),
+                        priorityValue = p.swig().toInt(),
+                        priorityName = p.name
+                    )
+                }
+            } else emptyList()
+        }.getOrDefault(emptyList())
+
+        val errText = buildList {
+            st?.errorCode()?.takeIf { it.isError }?.message?.let { add(it) }
+            _stats.value.engineError?.let { add("Engine: $it") }
+        }.ifEmpty { listOf("None") }.joinToString(" | ")
+
+        return TorrentDiagnostics(
+            infoHash = infoHash,
+            name = st?.name()?.takeIf { it.isNotBlank() } ?: rec?.name ?: infoHash,
+            state = st?.state()?.name ?: "UNKNOWN",
+            flagsSummary = flagsSummary,
+            sessionRunning = mgr?.isRunning == true,
+            sessionPaused = mgr?.isPaused == true,
+            errorText = errText,
+            savePath = savePath.ifBlank { "(unset)" },
+            savePathWritable = writable,
+            listenPortSetting = cfg.listenPort,
+            listenEndpoints = runCatching { mgr?.listenEndpoints().orEmpty() }.getOrDefault(emptyList()),
+            dhtRunning = runCatching { mgr?.isDhtRunning == true }.getOrDefault(false),
+            dhtNodes = runCatching { mgr?.dhtNodes()?.coerceAtLeast(0L) ?: 0L }.getOrDefault(0L),
+            seeds = st?.numSeeds() ?: 0,
+            peers = st?.numPeers() ?: 0,
+            listSeeds = st?.listSeeds() ?: 0,
+            listPeers = st?.listPeers() ?: 0,
+            downloadRateBps = st?.downloadPayloadRate()?.toLong()?.coerceAtLeast(0L) ?: 0L,
+            uploadRateBps = st?.uploadPayloadRate()?.toLong()?.coerceAtLeast(0L) ?: 0L,
+            downloadLimitKbps = cfg.downloadLimitKbps,
+            uploadLimitKbps = cfg.uploadLimitKbps,
+            maxActiveDownloads = cfg.maxActiveDownloads,
+            trackers = trackerDiags,
+            filePriorities = filePrios,
+            recentLogs = snapshotLogs().takeLast(60)
+        )
     }
 
     fun pause(infoHash: String) {
@@ -454,15 +689,47 @@ class DesktopTorrentEngine(
 
     private val alertListener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
+            AlertType.ADD_TORRENT.swig(),
             AlertType.TORRENT_FINISHED.swig(),
             AlertType.SAVE_RESUME_DATA.swig(),
             AlertType.STORAGE_MOVED.swig(),
+            AlertType.STORAGE_MOVED_FAILED.swig(),
             AlertType.METADATA_RECEIVED.swig(),
-            AlertType.TORRENT_ERROR.swig()
+            AlertType.METADATA_FAILED.swig(),
+            AlertType.TORRENT_ERROR.swig(),
+            AlertType.FILE_ERROR.swig(),
+            AlertType.LISTEN_SUCCEEDED.swig(),
+            AlertType.LISTEN_FAILED.swig(),
+            AlertType.DHT_BOOTSTRAP.swig(),
+            AlertType.DHT_ERROR.swig(),
+            AlertType.TRACKER_REPLY.swig(),
+            AlertType.TRACKER_ERROR.swig(),
+            AlertType.TRACKER_WARNING.swig(),
+            AlertType.PORTMAP.swig(),
+            AlertType.PORTMAP_ERROR.swig(),
+            AlertType.STATE_CHANGED.swig()
         )
 
         override fun alert(alert: Alert<*>) {
             when (alert.type()) {
+                AlertType.ADD_TORRENT -> {
+                    val a = alert as? AddTorrentAlert ?: return
+                    if (a.error().isError) {
+                        logDiag("ADD_TORRENT error: ${a.error().message}")
+                        return
+                    }
+                    val h = a.handle()
+                    if (!h.isValid) return
+                    val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
+                    logDiag("ADD_TORRENT: ${a.message()}")
+                    val rec = records[hash]
+                    if (rec != null && !rec.pausedByUser && !rec.ratioStopped) {
+                        appScope.launch(Dispatchers.IO) {
+                            val trackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+                            ensureActiveAndInjectTrackers(h, trackers, null, rec.sequential)
+                        }
+                    }
+                }
                 AlertType.SAVE_RESUME_DATA -> {
                     val a = alert as? SaveResumeDataAlert ?: return
                     val h = a.handle()
@@ -478,12 +745,17 @@ class DesktopTorrentEngine(
                     val h = a.handle()
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
+                    logDiag("METADATA_RECEIVED: ${a.message()}")
                     appScope.launch(Dispatchers.IO) {
                         val ti = h.torrentFile() ?: return@launch
                         val rec = records[hash]
                         if (rec != null) {
                             records[hash] = rec.copy(name = ti.name().ifBlank { rec.name })
                             if (rec.sequential) prioritizeVideoEndpoints(h, ti)
+                            if (!rec.pausedByUser && !rec.ratioStopped) {
+                                val trackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+                                ensureActiveAndInjectTrackers(h, trackers, null, rec.sequential)
+                            }
                             saveManifest()
                         }
                         runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
@@ -494,6 +766,7 @@ class DesktopTorrentEngine(
                     val h = a.handle()
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
+                    logDiag("TORRENT_FINISHED: ${a.message()}")
                     appScope.launch(Dispatchers.IO) { handleTorrentFinished(hash, h) }
                 }
                 AlertType.STORAGE_MOVED -> {
@@ -501,6 +774,7 @@ class DesktopTorrentEngine(
                     val h = a.handle()
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
+                    logDiag("STORAGE_MOVED: ${a.message()}")
                     appScope.launch(Dispatchers.IO) {
                         val movedPath = h.savePath()
                         records[hash]?.let {
@@ -516,9 +790,30 @@ class DesktopTorrentEngine(
                     val a = alert as? TorrentErrorAlert ?: return
                     val msg = a.error().message
                     val name = runCatching { a.handle().takeIf { it.isValid }?.getName() }.getOrNull().orEmpty()
+                    logDiag("TORRENT_ERROR ($name): $msg")
                     if (!msg.isNullOrBlank()) {
                         _statusBanner.value = if (name.isNotBlank()) "Torrent error ($name): $msg" else "Torrent error: $msg"
                     }
+                }
+                AlertType.FILE_ERROR -> {
+                    val a = alert as? FileErrorAlert ?: return
+                    val msg = "${a.operation()} on ${a.filename()}: ${a.error().message}"
+                    logDiag("FILE_ERROR: $msg")
+                    _statusBanner.value = "Storage error: $msg"
+                }
+                AlertType.LISTEN_SUCCEEDED,
+                AlertType.LISTEN_FAILED,
+                AlertType.DHT_BOOTSTRAP,
+                AlertType.DHT_ERROR,
+                AlertType.TRACKER_REPLY,
+                AlertType.TRACKER_ERROR,
+                AlertType.TRACKER_WARNING,
+                AlertType.PORTMAP,
+                AlertType.PORTMAP_ERROR,
+                AlertType.METADATA_FAILED,
+                AlertType.STORAGE_MOVED_FAILED,
+                AlertType.STATE_CHANGED -> {
+                    logDiag("${alert.type()}: ${alert.message()}")
                 }
                 else -> Unit
             }
@@ -756,6 +1051,9 @@ class DesktopTorrentEngine(
                 if (rec.autoSortStatus == AutoSortStatus.SORTED || rec.autoSortStatus == AutoSortStatus.UNSORTED) {
                     sortedHashes.add(rec.infoHash)
                 }
+                logDiag("Restored persisted torrent ${rec.name} (${rec.infoHash.take(8)}, paused=${rec.pausedByUser || rec.ratioStopped})")
+            }.onFailure { err ->
+                logDiag("Failed restoring ${rec.name}: ${err.message}")
             }
         }
     }
@@ -813,6 +1111,9 @@ class DesktopTorrentEngine(
     }
 
     companion object {
+        const val DHT_BOOTSTRAP_NODES =
+            "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.aelitis.com:6881"
+
         fun extractMagnetHash(magnet: String): String? {
             val m = Regex("""xt=urn:btih:([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE).find(magnet)
             return m?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
@@ -821,6 +1122,15 @@ class DesktopTorrentEngine(
         fun extractMagnetDisplayName(magnet: String): String? {
             val m = Regex("""[?&]dn=([^&]+)""", RegexOption.IGNORE_CASE).find(magnet) ?: return null
             return runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+
+        fun extractMagnetTrackers(magnet: String): List<String> {
+            return Regex("""[?&]tr=([^&]+)""", RegexOption.IGNORE_CASE)
+                .findAll(magnet)
+                .mapNotNull { m -> runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8").trim() }.getOrNull() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
         }
     }
 }
