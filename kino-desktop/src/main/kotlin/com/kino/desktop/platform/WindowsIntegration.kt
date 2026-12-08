@@ -12,6 +12,7 @@ import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinReg
+import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.Function as JnaFunction
@@ -75,6 +76,154 @@ object WindowsIntegration {
 
     private var taskbarPtr: Pointer? = null
     private var taskbarInitAttempted = false
+
+    private const val WS_EX_DLGMODALFRAME = 0x00000001
+    private const val WS_EX_WINDOWEDGE = 0x00000100
+    private const val WS_EX_CLIENTEDGE = 0x00000200
+    private const val WS_EX_STATICEDGE = 0x00020000
+    private const val SW_SHOWMAXIMIZED = 3
+
+    private data class SavedFullscreenState(
+        val hwndPointer: Pointer,
+        val originalStyle: Int,
+        val originalExStyle: Int,
+        val placement: WinUser.WINDOWPLACEMENT,
+        val rect: WinDef.RECT,
+        val wasMaximized: Boolean
+    )
+
+    private var savedFullscreenState: SavedFullscreenState? = null
+
+    /**
+     * Toggles true Win32 borderless windowed fullscreen on the existing HWND without using
+     * AWT's exclusive GraphicsDevice.setFullScreenWindow() mode.
+     *
+     * Handles:
+     * - No minimize on focus loss when clicking another monitor (e.g. second monitor chat)
+     * - Taskbar auto-hiding (strips WS_OVERLAPPEDWINDOW + extended frame edges and spans rcMonitor)
+     * - Exact size/position & maximized state restoration via GetWindowPlacement/SetWindowPos
+     * - Per-monitor mixed-DPI transitions (PerMonitorV2 physical coords via MonitorFromWindow)
+     * - Safe cleanup when switching directly to/from mini-player
+     */
+    fun setBorderlessFullscreen(
+        window: Window,
+        fullscreen: Boolean,
+        restoreMaximized: Boolean = true
+    ): Boolean {
+        return runCatching {
+            val hwndPtr = Native.getWindowPointer(window) ?: return false
+            val hwnd = WinDef.HWND(hwndPtr)
+            val u32 = User32.INSTANCE
+            val frame = window as? Frame
+
+            if (fullscreen) {
+                if (savedFullscreenState?.hwndPointer == hwndPtr) return true
+
+                val placement = WinUser.WINDOWPLACEMENT()
+                u32.GetWindowPlacement(hwnd, placement)
+                val wasMaximized = placement.showCmd == SW_SHOWMAXIMIZED ||
+                    (frame != null && (frame.extendedState and Frame.MAXIMIZED_BOTH) != 0)
+
+                val originalStyle = u32.GetWindowLong(hwnd, WinUser.GWL_STYLE)
+                val originalExStyle = u32.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE)
+                val rect = WinDef.RECT()
+                u32.GetWindowRect(hwnd, rect)
+
+                // Query current monitor BEFORE exiting maximized state so we stay on the exact display
+                val monitor = u32.MonitorFromWindow(hwnd, WinUser.MONITOR_DEFAULTTONEAREST)
+                val monitorInfo = WinUser.MONITORINFO()
+                if (!u32.GetMonitorInfo(monitor, monitorInfo).booleanValue()) {
+                    return false
+                }
+
+                if (wasMaximized) {
+                    u32.ShowWindow(hwnd, WinUser.SW_RESTORE)
+                    frame?.extendedState = Frame.NORMAL
+                }
+
+                savedFullscreenState = SavedFullscreenState(
+                    hwndPointer = hwndPtr,
+                    originalStyle = originalStyle,
+                    originalExStyle = originalExStyle,
+                    placement = placement,
+                    rect = rect,
+                    wasMaximized = wasMaximized
+                )
+
+                val chromeMask = WinUser.WS_CAPTION or
+                    WinUser.WS_THICKFRAME or
+                    WinUser.WS_MINIMIZEBOX or
+                    WinUser.WS_MAXIMIZEBOX or
+                    WinUser.WS_SYSMENU
+                val exFrameMask = WS_EX_DLGMODALFRAME or WS_EX_WINDOWEDGE or WS_EX_CLIENTEDGE or WS_EX_STATICEDGE
+
+                u32.SetWindowLong(hwnd, WinUser.GWL_STYLE, originalStyle and chromeMask.inv())
+                u32.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, originalExStyle and exFrameMask.inv())
+
+                val rc = monitorInfo.rcMonitor
+                val hwndTop = WinDef.HWND(Pointer.createConstant(0))
+                u32.SetWindowPos(
+                    hwnd,
+                    hwndTop,
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).coerceAtLeast(320),
+                    (rc.bottom - rc.top).coerceAtLeast(240),
+                    WinUser.SWP_NOOWNERZORDER or WinUser.SWP_FRAMECHANGED
+                )
+                window.invalidate()
+                window.validate()
+                window.repaint()
+                true
+            } else {
+                val saved = savedFullscreenState
+                savedFullscreenState = null
+                if (saved == null || saved.hwndPointer != hwndPtr) return true
+
+                u32.SetWindowLong(hwnd, WinUser.GWL_STYLE, saved.originalStyle)
+                u32.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, saved.originalExStyle)
+
+                if (saved.wasMaximized && restoreMaximized) {
+                    // Restore normal rect first via SetWindowPlacement so un-maximizing later returns to the real bounds
+                    u32.SetWindowPlacement(hwnd, saved.placement)
+                    u32.SetWindowPos(
+                        hwnd,
+                        null,
+                        0,
+                        0,
+                        0,
+                        0,
+                        WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOZORDER or
+                            WinUser.SWP_NOOWNERZORDER or WinUser.SWP_FRAMECHANGED
+                    )
+                    frame?.extendedState = Frame.MAXIMIZED_BOTH
+                } else {
+                    val r = if (saved.wasMaximized) saved.placement.rcNormalPosition else saved.rect
+                    u32.SetWindowPos(
+                        hwnd,
+                        null,
+                        r.left,
+                        r.top,
+                        (r.right - r.left).coerceAtLeast(320),
+                        (r.bottom - r.top).coerceAtLeast(240),
+                        WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE or
+                            WinUser.SWP_NOOWNERZORDER or WinUser.SWP_FRAMECHANGED
+                    )
+                }
+                window.invalidate()
+                window.validate()
+                window.repaint()
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    fun clearFullscreenStateIfStale(window: Window) {
+        val currentPtr = runCatching { Native.getWindowPointer(window) }.getOrNull() ?: return
+        if (savedFullscreenState != null && savedFullscreenState?.hwndPointer != currentPtr) {
+            savedFullscreenState = null
+        }
+    }
 
     fun applyDarkTitleBar(window: Window, dark: Boolean) {
         runCatching {

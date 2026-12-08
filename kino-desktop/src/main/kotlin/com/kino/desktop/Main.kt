@@ -214,6 +214,7 @@ fun main(args: Array<String>) {
 
         var isFullscreen by remember { mutableStateOf(false) }
         var isMiniPlayer by remember { mutableStateOf(false) }
+        var pendingFullscreenAfterMini by remember { mutableStateOf(false) }
         var savedBoundsBeforeMini by remember { mutableStateOf<Pair<WindowPosition, DpSize>?>(null) }
         var skikoHandles by remember { mutableStateOf<SkikoGlHandles?>(null) }
         var awtWindowRef by remember { mutableStateOf<androidx.compose.ui.awt.ComposeWindow?>(null) }
@@ -279,7 +280,10 @@ fun main(args: Array<String>) {
         fun toggleMiniPlayer() {
             if (isFullscreen) {
                 isFullscreen = false
-                windowState.placement = WindowPlacement.Floating
+                val w = awtWindowRef
+                if (w == null || !WindowsIntegration.setBorderlessFullscreen(w, false, restoreMaximized = false)) {
+                    windowState.placement = WindowPlacement.Floating
+                }
             }
             if (!isMiniPlayer) {
                 savedBoundsBeforeMini = windowState.position to windowState.size
@@ -296,9 +300,20 @@ fun main(args: Array<String>) {
         }
 
         fun toggleFullscreen() {
-            if (isMiniPlayer) toggleMiniPlayer()
-            isFullscreen = !isFullscreen
-            windowState.placement = if (isFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+            if (isMiniPlayer) {
+                // Exit mini-player first so Compose restores the decorated window + real bounds before fullscreening
+                pendingFullscreenAfterMini = true
+                toggleMiniPlayer()
+                return
+            }
+            val next = !isFullscreen
+            val w = awtWindowRef
+            if (w != null && WindowsIntegration.setBorderlessFullscreen(w, next)) {
+                isFullscreen = next
+            } else {
+                isFullscreen = next
+                windowState.placement = if (isFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+            }
         }
 
         fun shutdownApp() {
@@ -434,8 +449,22 @@ fun main(args: Array<String>) {
         ) {
             LaunchedEffect(window, isDarkNow) {
                 awtWindowRef = window
+                WindowsIntegration.clearFullscreenStateIfStale(window)
                 window.minimumSize = if (isMiniPlayer) Dimension(320, 180) else Dimension(900, 600)
                 WindowsIntegration.applyDarkTitleBar(window, isDarkNow)
+            }
+
+            LaunchedEffect(window, isMiniPlayer, pendingFullscreenAfterMini) {
+                if (!isMiniPlayer && pendingFullscreenAfterMini) {
+                    pendingFullscreenAfterMini = false
+                    withFrameNanos { }
+                    if (WindowsIntegration.setBorderlessFullscreen(window, true)) {
+                        isFullscreen = true
+                    } else {
+                        isFullscreen = true
+                        windowState.placement = WindowPlacement.Fullscreen
+                    }
+                }
             }
 
             // Extract Skiko OpenGL DirectContext + install drag-and-drop once
