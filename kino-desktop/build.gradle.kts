@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.kino.desktop"
-version = "1.1.0"
+version = "1.1.1"
 
 // Keep build directory outside OneDrive to avoid file-lock and sync thrashing.
 val externalBuildRoot = System.getenv("LOCALAPPDATA")
@@ -55,7 +55,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Kino"
-            packageVersion = "1.1.0"
+            packageVersion = "1.1.1"
             description = "Kino — Offline Video Player"
             vendor = "Kino"
             copyright = "GPLv3"

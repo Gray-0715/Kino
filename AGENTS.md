@@ -14,8 +14,8 @@ Kino/
 ├── README.md                         # Portfolio README covering both platforms
 ├── .gitignore                        # Strict root ignore rules (anchored for data/native/output)
 ├── .env.example                      # Safe env var template (keystore passwords + optional TMDB key)
-├── assets/logo/                      # Original logo enhanced variants (variant-a / variant-b / compare)
 ├── kino-desktop/                     # Windows Compose Multiplatform Desktop app (Kotlin 2.3 + JDK 21)
+│   ├── assets/logo/logo.png          # Untouched user logo source of truth (pure resize/pad only — NEVER redraw/recolor)
 │   ├── build.gradle.kts              # Build output redirected to %LOCALAPPDATA%\kino-desktop-build
 │   ├── packaging/                    # Inno Setup installer (.iss) + UTF-8 JNI C# launcher (KinoLauncher.cs)
 │   ├── tools/                        # build_logo.py, package_windows.ps1 (ZIP + EXE + packaging gates)
@@ -112,7 +112,9 @@ Centralized in `KinoTheme.kt` (desktop) and `VelaTheme.kt` (Android):
 - **Dark Background:** `#0A0A0D` (near-black OLED canvas)
 - **Surfaces:** `#14141A` (`Surface`), `#1C1C24` (`SurfaceElevated`), `#252530` (`SurfaceHigh`)
 - **Hairline Outline:** `#2A2A36`
-- **Motion:** 200–250ms ease/spring transitions; desktop card hover scale `1.04f` with soft red glow; Android press feedback (`0.965f`); animated skeleton shimmer while loading; hero gradient scrim for legible white titles.
+- **Motion:** 200–250ms ease/spring transitions; desktop poster/shelf card hover scale `1.04f` with soft red glow (full-width episode rows use `InteractiveRowCard` with zero scaling + border/glow); primary buttons use `#F6121D -> #E50914` gradient + glow (`KinoPrimaryButton` / `VelaPrimaryButton`); Android press feedback (`0.965f`); animated skeleton shimmer while loading; lightened hero gradient scrim keeping artwork clearly visible.
+- **Logo Policy (STRICT):** `kino-desktop/assets/logo/logo.png` is the untouched user logo source of truth. `kino-desktop/tools/build_logo.py` performs pure resize/pad only (never redraw, recolor, add glow, or stylize). Android adaptive icon uses `#000000` background + safe-zone foreground + white-on-transparent `ic_notification_kino.png`.
+- **Scanner & Episode Row Policy:** `FilenameParser`, `FolderSequenceResolver`, and `LibraryScanner` match baseline `809bd0e` (enforced by `ScannerBaselineGoldenTest` + `scanner_baseline_809bd0e.json`). Episode rows display `"S1 · E1"` (via `LibraryRepository.formatSeasonEp`) matching Home without changing metadata/durations.
 - **Corner Radii & Spacing:** `8dp` (chips/badges), `12dp` (controls/buttons), `16dp` (cards), `22dp` (hero/dialogs); 4dp/8dp/12dp/16dp/24dp spacing scale.
 
 ---
@@ -120,7 +122,7 @@ Centralized in `KinoTheme.kt` (desktop) and `VelaTheme.kt` (Android):
 ## 5. Torrent Architecture Plan & Conventions
 
 - **Engine:** `org.libtorrent4j:libtorrent4j:2.1.0-39` on both platforms (`libtorrent4j-windows:2.1.0-39` on Windows with `libtorrent4j.dll` extracted beside `Kino.exe` and auto-extracted at runtime via `libtorrent4j.jni.path`; `libtorrent4j-android-arm64:2.1.0-39` + `android-arm` + `android-x86_64` on Android).
-- **Current Release Version:** `1.1.0` (Android `versionCode = 2`, `applicationId = com.vela.player`; Windows `1.1.0`). Installers & APKs are published in GitHub Releases, never committed to Git.
+- **Current Release Version:** `1.1.1` (Android `versionCode = 3`, `applicationId = com.vela.player`; Windows `1.1.1`). Installers & APKs are published in GitHub Releases, never committed to Git.
 - **Neutral Client Safety:** Zero built-in torrent search/indexers. Never auto-execute downloaded files. Flag/warn on executable extensions (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.scr`, `.apk`, `.sh`, `.jar`, `.com`, `.pif`, `.dll`) in the add-torrent preview dialog and download list.
 - **Session Persistence:** Fastresume data (`.resume`) and `.torrent` metadata persisted in app data (`torrents/` directory) + JSON manifest (`torrents.json`), avoiding breaking changes to Android Room DB v1 schema.
 - **Auto-Sort Pipeline:** Reuses `FilenameParser` + `FolderSequenceResolver`. On torrent completion, inspects video files, determines `Series/<Show>/Season XX/` or `Movies/`, handles season packs and filename collisions, sends low-confidence/ambiguous items to `_Unsorted` (flagged in UI), moves storage via `TorrentHandle.moveStorage(...)` so seeding continues seamlessly, and triggers `LibraryScanner`.

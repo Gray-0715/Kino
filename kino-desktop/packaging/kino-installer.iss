@@ -1,6 +1,6 @@
 ; Kino Desktop — Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kino"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Kino"
 #define MyAppExeName "Kino.exe"
 

@@ -580,7 +580,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Kino 1.1.0 (Windows x64)", style = MaterialTheme.typography.titleMedium)
+                            Text("Kino 1.1.1 (Windows x64)", style = MaterialTheme.typography.titleMedium)
                             Text("Offline local video player · Zero ads, zero tracking", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Licenses", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
