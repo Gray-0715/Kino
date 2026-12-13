@@ -2,6 +2,7 @@ package com.kino.desktop.data
 
 import com.kino.desktop.data.preferences.UserPreferencesRepository
 import com.kino.desktop.data.torrent.DesktopTorrentEngine
+import com.kino.desktop.data.torrent.TorrentSelectionMath
 import com.kino.desktop.platform.SingleInstanceBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,35 @@ class TorrentAndIpcHotfixTest {
             listOf("udp://explodie.org:6969", "udp://tracker.opentrackr.org:1337"),
             trackers
         )
+    }
+
+    @Test
+    fun selectedStatsAndSequentialRangesStayStrictlyOnSelectedFiles() {
+        val eightHundredMb = 800L * 1024L * 1024L
+        val done = 400L * 1024L * 1024L
+        val stats = TorrentSelectionMath.computeSelectedStats(
+            totalWanted = eightHundredMb,
+            totalWantedDone = done,
+            selectedFileSizesSum = eightHundredMb,
+            downloadRateBps = 20L * 1024L * 1024L
+        )
+        assertEquals(eightHundredMb, stats.selectedTotalBytes)
+        assertEquals(done, stats.selectedDownloadedBytes)
+        assertEquals(400L * 1024L * 1024L, stats.remainingBytes)
+        assertEquals(0.5f, stats.progress, 0.001f)
+        assertEquals(20L, stats.etaSeconds)
+
+        val (head, tail) = TorrentSelectionMath.computeSequentialPieceRanges(
+            firstPiece = 20,
+            lastPiece = 45,
+            numPieces = 200
+        )
+        assertEquals(20..25, head)
+        assertEquals(43..45, tail)
+
+        val enriched = TorrentSelectionMath.appendPublicTrackersToMagnet("magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Test")
+        val extracted = DesktopTorrentEngine.extractMagnetTrackers(enriched)
+        assertEquals(TorrentSelectionMath.PUBLIC_TRACKERS.size, extracted.size)
     }
 
     @Test
@@ -91,31 +121,61 @@ class TorrentAndIpcHotfixTest {
                 "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337" +
                 "&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969"
             val preview = engine.inspectMagnet(magnet).getOrThrow()
-            val selected = preview.files.filter { !it.isDangerous }.map { it.index }.toSet()
-            val hash = engine.startDownload(preview, selected, saveDir, autoSort = false, sequential = false).getOrThrow()
+            // Select ONLY the video file(s) from the multi-file Big Buck Bunny torrent to verify partial selection
+            val videoFiles = preview.files.filter { it.isVideo }
+            val selected = if (videoFiles.isNotEmpty()) videoFiles.map { it.index }.toSet()
+            else preview.files.filter { !it.isDangerous }.map { it.index }.toSet()
+            val expectedSelectedBytes = preview.files.filter { it.index in selected }.sumOf { it.sizeBytes }
+
+            val hash = engine.startDownload(preview, selected, saveDir, autoSort = false, sequential = true).getOrThrow()
 
             var peakRate = 0L
             var maxPeers = 0
             var maxDht = 0L
-            repeat(18) {
+            var watchNowUnlocked = false
+            var observedTotalBytes = 0L
+            repeat(22) {
                 delay(1000)
                 val item = engine.torrents.value.firstOrNull { it.infoHash == hash }
                 val st = engine.stats.value
                 if (item != null) {
                     peakRate = maxOf(peakRate, item.downloadRateBps)
                     maxPeers = maxOf(maxPeers, item.peers)
+                    observedTotalBytes = item.totalBytes
+                    if (item.canWatchNow) watchNowUnlocked = true
                 }
                 maxDht = maxOf(maxDht, st.dhtNodes)
             }
 
             val diag = engine.getDiagnostics(hash)
             println(diag.formatReport())
+            val sessionStats = engine.stats.value
+            println("Session stats: port=${sessionStats.listenPort}, reachable=${sessionStats.portReachable}, seeds=${sessionStats.totalSeeds}, peers=${sessionStats.totalPeers}, peakRate=$peakRate B/s, watchNowUnlocked=$watchNowUnlocked")
 
             assertTrue("Trackers must be preserved on magnet torrent (got ${diag.trackers.size})", diag.trackers.size >= 2)
             assertTrue("Save path must be writable", diag.savePathWritable)
             assertTrue("DHT nodes should bootstrap > 0 (got $maxDht)", maxDht > 0L)
+            assertTrue("Sequential flag must be active", diag.flagsSummary.contains("SEQUENTIAL"))
             assertTrue("Selected files must have priority > 0", diag.filePriorities.any { it.priorityValue > 0 })
+            if (preview.files.size > selected.size) {
+                assertTrue("Unselected files must have priority 0 (IGNORE)", diag.filePriorities.any { it.priorityValue == 0 })
+                assertEquals("Displayed totalBytes must equal selected files size, not full torrent", expectedSelectedBytes, observedTotalBytes)
+            }
             assertTrue("Peak download rate should exceed 250 KB/s (got $peakRate B/s, maxPeers=$maxPeers)", peakRate > 250_000L)
+
+            // Verify toggling sequential OFF clears SEQUENTIAL flag cleanly
+            engine.setSequential(hash, false)
+            delay(800)
+            assertFalse("Sequential OFF must clear SEQUENTIAL flag", engine.getDiagnostics(hash).flagsSummary.contains("SEQUENTIAL"))
+
+            // Verify changing file selection on an active torrent works
+            val filesBefore = engine.getTorrentFiles(hash)
+            assertTrue("getTorrentFiles should return torrent files", filesBefore.isNotEmpty())
+            val allSafe = filesBefore.filter { !it.isDangerous }.map { it.index }.toSet()
+            engine.updateFileSelection(hash, allSafe).getOrThrow()
+            delay(800)
+            val filesAfter = engine.getTorrentFiles(hash)
+            assertEquals("All safe files should now be selected", allSafe.size, filesAfter.count { it.selected })
 
             // Verify pause & resume transitions cleanly
             engine.pause(hash)

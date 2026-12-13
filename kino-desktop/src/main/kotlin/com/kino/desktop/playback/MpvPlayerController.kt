@@ -887,7 +887,7 @@ class MpvPlayerController(
             if (!paused && !eof) {
                 captureLastStoppedFrame()
                 LibMpvNative.setPropFlag(native, h, "pause", true)
-                persistProgressAsync(recordHistory = false)
+                persistProgressAsync(recordHistory = false, triggerSync = true)
             } else {
                 if (eof) {
                     native.mpv_command(h, arrayOf("seek", "0.000", "absolute", null))
@@ -905,7 +905,7 @@ class MpvPlayerController(
     fun pause() {
         captureLastStoppedFrame()
         launchMpv { native, h -> LibMpvNative.setPropFlag(native, h, "pause", true) }
-        persistProgressAsync(recordHistory = false)
+        persistProgressAsync(recordHistory = false, triggerSync = true)
     }
 
     fun seekTo(positionMs: Long) {
@@ -1351,34 +1351,34 @@ class MpvPlayerController(
         }
     }
 
-    private fun persistSessionProgressAsync(session: PlaybackSession, recordHistory: Boolean) {
+    private fun persistSessionProgressAsync(session: PlaybackSession, recordHistory: Boolean, triggerSync: Boolean = false) {
         if (!session.loaded) return
         val pos = session.lastPositionMs
         val dur = session.lastDurationMs
         if (pos <= 0L && dur <= 0L) return
         saveScope.launch {
-            repository.savePlaybackProgress(session.fingerprint, pos, dur, recordHistory = recordHistory)
+            repository.savePlaybackProgress(session.fingerprint, pos, dur, recordHistory = recordHistory, triggerSync = triggerSync)
         }
     }
 
-    private suspend fun persistSessionProgressNow(session: PlaybackSession, recordHistory: Boolean) {
+    private suspend fun persistSessionProgressNow(session: PlaybackSession, recordHistory: Boolean, triggerSync: Boolean = true) {
         if (!session.loaded) return
         val pos = session.lastPositionMs
         val dur = session.lastDurationMs
         if (pos <= 0L && dur <= 0L) return
         withContext(saveScope.coroutineContext) {
-            repository.savePlaybackProgress(session.fingerprint, pos, dur, recordHistory = recordHistory)
+            repository.savePlaybackProgress(session.fingerprint, pos, dur, recordHistory = recordHistory, triggerSync = triggerSync)
         }
     }
 
-    fun persistProgressAsync(recordHistory: Boolean = false) {
+    fun persistProgressAsync(recordHistory: Boolean = false, triggerSync: Boolean = false) {
         val session = activeSession ?: return
-        persistSessionProgressAsync(session, recordHistory)
+        persistSessionProgressAsync(session, recordHistory, triggerSync)
     }
 
-    suspend fun persistProgressNow(recordHistory: Boolean = false) {
+    suspend fun persistProgressNow(recordHistory: Boolean = false, triggerSync: Boolean = true) {
         val session = activeSession ?: return
-        persistSessionProgressNow(session, recordHistory)
+        persistSessionProgressNow(session, recordHistory, triggerSync)
     }
 
     fun onLeavePlayer() {
@@ -1394,7 +1394,7 @@ class MpvPlayerController(
             if (pos >= ThumbnailGenerator.MIN_RESUME_THUMB_POSITION_MS) {
                 repository.captureResumeThumbnailAsync(outgoing.fingerprint, pos, dur)
             }
-            persistSessionProgressAsync(outgoing, recordHistory = true)
+            persistSessionProgressAsync(outgoing, recordHistory = true, triggerSync = true)
         }
         launchMpv { native, h ->
             LibMpvNative.setPropFlag(native, h, "pause", true)

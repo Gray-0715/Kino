@@ -10,8 +10,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.CompositionLocalProvider
 import com.vela.player.ui.components.LocalAnimatedVisibilityScope
 import com.vela.player.ui.components.LocalSharedTransitionScope
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
@@ -22,6 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -163,7 +170,10 @@ fun VelaApp(
                 BottomNavTab(VelaRoutes.SETTINGS, "Settings", Icons.Rounded.Settings)
             )
         }
-        val showBottomBar = currentRoute in setOf(VelaRoutes.HOME, VelaRoutes.LIBRARY, VelaRoutes.DOWNLOADS, VelaRoutes.SETTINGS)
+        val showTopLevelNav = currentRoute in setOf(VelaRoutes.HOME, VelaRoutes.LIBRARY, VelaRoutes.DOWNLOADS, VelaRoutes.SETTINGS)
+        val isTablet = LocalConfiguration.current.screenWidthDp >= 600
+        val showBottomBar = showTopLevelNav && !isTablet
+        val showNavRail = showTopLevelNav && isTablet
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -203,14 +213,48 @@ fun VelaApp(
                 }
             }
         ) { innerPadding ->
-            SharedTransitionLayout {
-                CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = startDestination,
-                        enterTransition = { fadeIn(tween(200)) },
-                        exitTransition = { fadeOut(tween(180)) }
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (showNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        modifier = Modifier.statusBarsPadding()
                     ) {
+                        val dest = backStackEntry?.destination
+                        topLevelTabs.forEach { tab ->
+                            val selected = dest?.hierarchy?.any { it.route == tab.route } == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = VelaNavPillBg,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    SharedTransitionLayout {
+                        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = startDestination,
+                                enterTransition = { fadeIn(tween(200)) },
+                                exitTransition = { fadeOut(tween(180)) }
+                            ) {
                         composable(VelaRoutes.ONBOARDING) {
                             OnboardingScreen(
                                 preferencesRepository = preferencesRepository,
@@ -338,6 +382,8 @@ fun VelaApp(
                             )
                         }
                     }
+                }
+            }
                 }
             }
         }

@@ -80,6 +80,13 @@ class AndroidTorrentEngine @Inject constructor(
 
     private val records = ConcurrentHashMap<String, PersistedTorrentRecord>()
     private val sortedHashes = ConcurrentHashMap.newKeySet<String>()
+    private val initializingHashes = ConcurrentHashMap.newKeySet<String>()
+    private val portMapOk = AtomicBoolean(false)
+    private val portMapFailed = AtomicBoolean(false)
+    private val incomingPeerSeen = AtomicBoolean(false)
+    private val listenOk = AtomicBoolean(false)
+    private val listenFailed = AtomicBoolean(false)
+    @Volatile private var boundListenPort: Int = 0
     private val logLock = Any()
     private val recentLogs = ArrayDeque<String>(256)
     private var networkCallbackRegistered = false
@@ -220,9 +227,12 @@ class AndroidTorrentEngine @Inject constructor(
     private fun buildSettingsPack(cfg: TorrentSettings): SettingsPack {
         // Use a delta SettingsPack() (NEVER SettingsPack.defaultSettings()) so applySettings()
         // preserves SessionManager's alert_mask and explicit DHT bootstrap nodes.
+        // Tuned to match/beat qBittorrent defaults on Android (DHT, PEX, LSD, UPnP/NAT-PMP,
+        // prefer_tcp mixed-mode, generous connection/upload slots, request queue & disk cache).
         val sp = SettingsPack()
         sp.setEnableDht(true)
         sp.setDhtBootstrapNodes(DHT_BOOTSTRAP_NODES)
+        sp.setBoolean(settings_pack.bool_types.use_dht_as_fallback.swigValue(), false)
         sp.setEnableLsd(true)
         sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true)
         sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true)
@@ -233,15 +243,62 @@ class AndroidTorrentEngine @Inject constructor(
         sp.setBoolean(settings_pack.bool_types.listen_system_port_fallback.swigValue(), true)
         sp.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
         sp.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.rate_limit_ip_overhead.swigValue(), false)
+        sp.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.strict_end_game_mode.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.validate_https_trackers.swigValue(), false)
+        sp.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.piece_extent_affinity.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.enable_ip_notifier.swigValue(), true)
         sp.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), settings_pack.enc_policy.pe_enabled.swigValue())
         sp.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), settings_pack.enc_policy.pe_enabled.swigValue())
+        // Prefer TCP over uTP congestion scaling so slow uTP peers don't throttle fast TCP links
+        sp.setInteger(
+            settings_pack.int_types.mixed_mode_algorithm.swigValue(),
+            settings_pack.bandwidth_mixed_algo_t.prefer_tcp.swigValue()
+        )
+        sp.setInteger(
+            settings_pack.int_types.choking_algorithm.swigValue(),
+            settings_pack.choking_algorithm_t.rate_based_choker.swigValue()
+        )
+        sp.setInteger(
+            settings_pack.int_types.seed_choking_algorithm.swigValue(),
+            settings_pack.seed_choking_algorithm_t.fastest_upload.swigValue()
+        )
+        // Connection, upload slot & pipelining limits (qBittorrent-grade on mobile)
+        sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), 250)
+        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 12)
+        sp.setInteger(settings_pack.int_types.num_optimistic_unchoke_slots.swigValue(), 2)
+        sp.setInteger(settings_pack.int_types.connection_speed.swigValue(), 50)
+        sp.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 10)
+        sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 4000)
+        sp.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+        sp.setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 1500)
+        sp.setInteger(settings_pack.int_types.request_queue_time.swigValue(), 3)
+        sp.setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 2 * 1024 * 1024)
+        sp.setInteger(settings_pack.int_types.send_buffer_low_watermark.swigValue(), 512 * 1024)
+        sp.setInteger(settings_pack.int_types.send_buffer_watermark_factor.swigValue(), 150)
+        // Disk cache & I/O
+        sp.setInteger(settings_pack.int_types.aio_threads.swigValue(), 4)
+        sp.setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 6 * 1024 * 1024)
+        sp.setInteger(settings_pack.int_types.checking_mem_usage.swigValue(), 256)
+        sp.setInteger(settings_pack.int_types.file_pool_size.swigValue(), 40)
+        // Rate limits (0 = unlimited)
         sp.downloadRateLimit(if (cfg.downloadLimitKbps > 0) cfg.downloadLimitKbps * 1024 else 0)
         sp.uploadRateLimit(if (cfg.uploadLimitKbps > 0) cfg.uploadLimitKbps * 1024 else 0)
+        // Queue limits
         val maxActive = cfg.maxActiveDownloads.coerceIn(1, 20)
         sp.activeDownloads(maxActive)
-        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), maxOf(5, maxActive))
-        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), maxOf(20, maxActive * 4))
+        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), maxOf(10, maxActive * 2))
+        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), maxOf(50, maxActive * 6))
+        sp.setInteger(settings_pack.int_types.active_checking.swigValue(), 3)
+        sp.setInteger(settings_pack.int_types.active_dht_limit.swigValue(), 88)
+        sp.setInteger(settings_pack.int_types.active_tracker_limit.swigValue(), 1600)
+        sp.setInteger(settings_pack.int_types.active_lsd_limit.swigValue(), 60)
+        sp.setInteger(settings_pack.int_types.inactive_down_rate.swigValue(), 2048)
+        sp.setInteger(settings_pack.int_types.inactive_up_rate.swigValue(), 2048)
         val port = cfg.listenPort.coerceIn(1024, 65535)
+        boundListenPort = port
         sp.listenInterfaces("0.0.0.0:$port,[::]:$port")
         return sp
     }
@@ -347,23 +404,24 @@ class AndroidTorrentEngine @Inject constructor(
             val mgr = sessionRef
             require(mgr != null && mgr.isRunning) { "Torrent engine is starting up. Try again in a moment." }
 
+            val enrichedMagnet = TorrentSelectionMath.appendPublicTrackersToMagnet(magnet)
             val fetched = if (mgr.isPaused) {
                 logDiag("Skipping fetchMagnet wait because session is paused (waitingForWifi=${currentSettings.wifiOnly && !isOnWifi()})")
                 null
             } else {
-                runCatching { mgr.fetchMagnet(magnet, 18, tempMetaDir) }.getOrNull()
+                runCatching { mgr.fetchMagnet(enrichedMagnet, 18, tempMetaDir) }.getOrNull()
             }
 
             if (fetched != null && fetched.isNotEmpty()) {
                 val ti = TorrentInfo.bdecode(fetched)
-                buildPreviewFromInfo(magnet, fetched, ti)
+                buildPreviewFromInfo(enrichedMagnet, fetched, ti)
             } else {
                 val cfg = preferencesRepository.settingsFlow.first().torrent
                 TorrentAddPreview(
-                    sourceUriOrPath = magnet,
+                    sourceUriOrPath = enrichedMagnet,
                     torrentBytes = null,
-                    infoHash = extractMagnetHash(magnet) ?: "pending_${System.currentTimeMillis()}",
-                    name = extractMagnetDisplayName(magnet) ?: "Magnet download",
+                    infoHash = extractMagnetHash(enrichedMagnet) ?: "pending_${System.currentTimeMillis()}",
+                    name = extractMagnetDisplayName(enrichedMagnet) ?: "Magnet download",
                     totalSizeBytes = 0L,
                     files = emptyList(),
                     dangerousFiles = emptyList(),
@@ -430,73 +488,124 @@ class AndroidTorrentEngine @Inject constructor(
                 _statusBanner.value = "Selected folder isn't writable on Android — saving to app storage (${writableDir.name})."
             }
 
-            val flags: torrent_flags_t = if (sequential) TorrentFlags.SEQUENTIAL_DOWNLOAD else torrent_flags_t()
-            val magnetUri = preview.sourceUriOrPath.takeIf { it.startsWith("magnet:?", ignoreCase = true) }
+            val rawMagnetUri = preview.sourceUriOrPath.takeIf { it.startsWith("magnet:?", ignoreCase = true) }
+            val magnetUri = rawMagnetUri?.let { TorrentSelectionMath.appendPublicTrackersToMagnet(it) }
             val magnetTrackers = magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
 
             val bytes = preview.torrentBytes
             val finalHash: String
             var appliedPriorities: Array<Priority>? = null
+            var isPrivateTorrent = false
+            var waitForMetadataStop = false
             if (bytes != null && bytes.isNotEmpty()) {
                 val ti = TorrentInfo.bdecode(bytes)
+                isPrivateTorrent = ti.isPrivate
                 finalHash = ti.infoHash().toHex().lowercase(Locale.ROOT)
-                torrentFileFor(finalHash).writeBytes(bytes)
+                initializingHashes.add(finalHash)
+                try {
+                    torrentFileFor(finalHash).writeBytes(bytes)
 
-                val stale = findHandle(finalHash)
-                if (stale != null && (!records.containsKey(finalHash) ||
-                        stale.getFlags().and_(TorrentFlags.UPLOAD_MODE).non_zero() ||
-                        stale.getFlags().and_(TorrentFlags.STOP_WHEN_READY).non_zero())
-                ) {
-                    logDiag("Removing stale pre-fetch handle for $finalHash before starting download")
-                    runCatching { mgr.remove(stale) }
-                    delay(150)
-                }
+                    val stale = findHandle(finalHash)
+                    if (stale != null && (!records.containsKey(finalHash) ||
+                            stale.getFlags().and_(TorrentFlags.UPLOAD_MODE).non_zero() ||
+                            stale.getFlags().and_(TorrentFlags.STOP_WHEN_READY).non_zero())
+                    ) {
+                        logDiag("Removing stale pre-fetch handle for $finalHash before starting download")
+                        runCatching { mgr.remove(stale) }
+                        delay(150)
+                    }
 
-                val priorities = Array(ti.numFiles()) { idx ->
-                    if (selectedFileIndices.isEmpty() || idx in selectedFileIndices) Priority.DEFAULT else Priority.IGNORE
+                    val chosenSet = if (selectedFileIndices.isNotEmpty()) {
+                        selectedFileIndices.filter { it in 0 until ti.numFiles() }.toSet()
+                    } else {
+                        (0 until ti.numFiles()).toSet()
+                    }
+                    val priorities = Array(ti.numFiles()) { idx ->
+                        if (idx in chosenSet) Priority.DEFAULT else Priority.IGNORE
+                    }
+                    appliedPriorities = priorities
+                    val resumeFile = resumeFileFor(finalHash).takeIf { it.isFile }
+                    records[finalHash] = PersistedTorrentRecord(
+                        infoHash = finalHash,
+                        name = preview.name,
+                        magnetUri = magnetUri,
+                        savePath = writableDir.absolutePath,
+                        autoSort = autoSort,
+                        autoSortStatus = AutoSortStatus.NONE,
+                        sequential = sequential,
+                        pausedByUser = false,
+                        ratioStopped = false,
+                        selectedFileIndices = chosenSet.sorted(),
+                        addedAtMs = System.currentTimeMillis()
+                    )
+                    // Add PAUSED first with exact file priorities so zero unwanted bytes are ever requested
+                    var pausedFlags = TorrentFlags.PAUSED
+                    if (sequential) pausedFlags = pausedFlags.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                    mgr.download(ti, writableDir, resumeFile, priorities, null, pausedFlags)
+                    logDiag("Added torrent paused ${preview.name} ($finalHash) to ${writableDir.absolutePath} (${priorities.count { it != Priority.IGNORE }}/${priorities.size} files, private=$isPrivateTorrent)")
+                } catch (e: Throwable) {
+                    initializingHashes.remove(finalHash)
+                    throw e
                 }
-                appliedPriorities = priorities
-                val resumeFile = resumeFileFor(finalHash).takeIf { it.isFile }
-                records[finalHash] = PersistedTorrentRecord(
-                    infoHash = finalHash,
-                    name = preview.name,
-                    magnetUri = magnetUri,
-                    savePath = writableDir.absolutePath,
-                    autoSort = autoSort,
-                    autoSortStatus = AutoSortStatus.NONE,
-                    sequential = sequential,
-                    pausedByUser = false,
-                    ratioStopped = false,
-                    addedAtMs = System.currentTimeMillis()
-                )
-                mgr.download(ti, writableDir, resumeFile, priorities, null, flags)
-                logDiag("Added torrent ${preview.name} ($finalHash) to ${writableDir.absolutePath} (${priorities.count { it != Priority.IGNORE }}/${priorities.size} files, +${magnetTrackers.size} magnet trackers)")
             } else {
                 finalHash = preview.infoHash.lowercase(Locale.ROOT)
-                records[finalHash] = PersistedTorrentRecord(
-                    infoHash = finalHash,
-                    name = preview.name,
-                    magnetUri = magnetUri,
-                    savePath = writableDir.absolutePath,
-                    autoSort = autoSort,
-                    autoSortStatus = AutoSortStatus.NONE,
-                    sequential = sequential,
-                    pausedByUser = false,
-                    ratioStopped = false,
-                    addedAtMs = System.currentTimeMillis()
-                )
-                mgr.download(preview.sourceUriOrPath, writableDir, flags)
-                logDiag("Added magnet ${preview.name} ($finalHash) to ${writableDir.absolutePath} (${magnetTrackers.size} magnet trackers)")
+                waitForMetadataStop = true
+                initializingHashes.add(finalHash)
+                try {
+                    records[finalHash] = PersistedTorrentRecord(
+                        infoHash = finalHash,
+                        name = preview.name,
+                        magnetUri = magnetUri,
+                        savePath = writableDir.absolutePath,
+                        autoSort = autoSort,
+                        autoSortStatus = AutoSortStatus.NONE,
+                        sequential = sequential,
+                        pausedByUser = false,
+                        ratioStopped = false,
+                        selectedFileIndices = null,
+                        addedAtMs = System.currentTimeMillis()
+                    )
+                    // Fetch metadata first and stop before downloading data so METADATA_RECEIVED applies priorities cleanly
+                    var metaFlags = TorrentFlags.STOP_WHEN_READY
+                    if (sequential) metaFlags = metaFlags.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                    mgr.download(magnetUri ?: preview.sourceUriOrPath, writableDir, metaFlags)
+                    logDiag("Added magnet (stop-when-ready for metadata) ${preview.name} ($finalHash) to ${writableDir.absolutePath} (${magnetTrackers.size} trackers)")
+                } catch (e: Throwable) {
+                    initializingHashes.remove(finalHash)
+                    throw e
+                }
             }
 
-            var handle: TorrentHandle? = null
-            repeat(12) {
-                handle = findHandle(finalHash)
-                if (handle != null) return@repeat
-                delay(75)
-            }
-            handle?.let { h ->
-                ensureActiveAndInjectTrackers(h, magnetTrackers, appliedPriorities, sequential)
+            try {
+                var handle: TorrentHandle? = null
+                repeat(20) {
+                    handle = findHandle(finalHash)
+                    if (handle != null) return@repeat
+                    delay(75)
+                }
+                val extraTrackers = if (isPrivateTorrent) {
+                    emptyList()
+                } else {
+                    (magnetTrackers + TorrentSelectionMath.PUBLIC_TRACKERS).distinct()
+                }
+                handle?.let { h ->
+                    if (waitForMetadataStop) {
+                        injectTrackers(h, extraTrackers)
+                        h.unsetFlags(TorrentFlags.UPLOAD_MODE)
+                        h.unsetFlags(TorrentFlags.DISABLE_PEX)
+                        h.unsetFlags(TorrentFlags.DISABLE_DHT)
+                        h.unsetFlags(TorrentFlags.DISABLE_LSD)
+                        h.unsetFlags(TorrentFlags.PAUSED)
+                        h.setFlags(TorrentFlags.AUTO_MANAGED)
+                        h.resume()
+                        h.forceReannounce(0, -1, TorrentHandle.IGNORE_MIN_INTERVAL)
+                        h.forceDHTAnnounce()
+                    } else {
+                        ensureActiveAndInjectTrackers(h, extraTrackers, appliedPriorities, sequential)
+                    }
+                }
+            } finally {
+                initializingHashes.remove(finalHash)
             }
 
             saveManifest()
@@ -507,6 +616,21 @@ class AndroidTorrentEngine @Inject constructor(
         }
     }
 
+    private fun injectTrackers(handle: TorrentHandle, extraTrackers: List<String>) {
+        if (!handle.isValid || extraTrackers.isEmpty()) return
+        val ti = runCatching { handle.torrentFile() }.getOrNull()
+        if (ti != null && ti.isValid && ti.isPrivate) return
+        val existing = handle.trackers().map { it.url().trim().lowercase(Locale.ROOT) }.toSet()
+        var injected = 0
+        for (url in extraTrackers) {
+            if (url.trim().lowercase(Locale.ROOT) !in existing) {
+                handle.addTracker(AnnounceEntry(url))
+                injected++
+            }
+        }
+        if (injected > 0) logDiag("Injected $injected tracker(s) into ${handle.infoHash().toHex().take(8)}")
+    }
+
     private fun ensureActiveAndInjectTrackers(
         handle: TorrentHandle,
         extraTrackers: List<String>,
@@ -515,28 +639,29 @@ class AndroidTorrentEngine @Inject constructor(
     ) {
         if (!handle.isValid) return
         runCatching {
-            if (extraTrackers.isNotEmpty()) {
-                val existing = handle.trackers().map { it.url().trim() }.toSet()
-                var injected = 0
-                for (url in extraTrackers) {
-                    if (url !in existing) {
-                        handle.addTracker(AnnounceEntry(url))
-                        injected++
-                    }
-                }
-                if (injected > 0) logDiag("Injected $injected magnet tracker(s) into ${handle.infoHash().toHex().take(8)}")
-            }
+            injectTrackers(handle, extraTrackers)
             if (priorities != null) {
                 handle.prioritizeFiles(priorities)
             }
+            val ti = runCatching { handle.torrentFile() }.getOrNull()
+            val effectivePrios = priorities ?: runCatching { handle.filePriorities() }.getOrNull()
             handle.unsetFlags(TorrentFlags.UPLOAD_MODE)
             handle.unsetFlags(TorrentFlags.STOP_WHEN_READY)
-            handle.unsetFlags(TorrentFlags.PAUSED)
-            handle.setFlags(TorrentFlags.AUTO_MANAGED)
+            if (ti == null || !ti.isValid || !ti.isPrivate) {
+                handle.unsetFlags(TorrentFlags.DISABLE_PEX)
+                handle.unsetFlags(TorrentFlags.DISABLE_DHT)
+                handle.unsetFlags(TorrentFlags.DISABLE_LSD)
+            }
             if (sequential) {
                 handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-                handle.torrentFile()?.let { prioritizeVideoEndpoints(handle, it) }
+                if (ti != null && ti.isValid) {
+                    prioritizeVideoEndpoints(handle, ti, effectivePrios)
+                }
+            } else {
+                handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             }
+            handle.unsetFlags(TorrentFlags.PAUSED)
+            handle.setFlags(TorrentFlags.AUTO_MANAGED)
             handle.resume()
             handle.forceReannounce(0, -1, TorrentHandle.IGNORE_MIN_INTERVAL)
             handle.forceDHTAnnounce()
@@ -741,38 +866,142 @@ class AndroidTorrentEngine @Inject constructor(
         }
     }
 
-    fun enableSequentialForWatch(infoHash: String) {
+    fun enableSequentialForWatch(infoHash: String) = setSequential(infoHash, true)
+
+    fun setSequential(infoHash: String, enabled: Boolean) {
         scope.launch {
             val h = findHandle(infoHash) ?: return@launch
-            h.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            h.torrentFile()?.let { prioritizeVideoEndpoints(h, it) }
-            records[infoHash]?.let { records[infoHash] = it.copy(sequential = true) }
+            val ti = runCatching { h.torrentFile() }.getOrNull()
+            val prios = runCatching { h.filePriorities() }.getOrNull()
+            if (enabled) {
+                h.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                if (ti != null && ti.isValid) {
+                    prioritizeVideoEndpoints(h, ti, prios)
+                }
+            } else {
+                h.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                runCatching { h.clearPieceDeadlines() }
+                if (prios != null) {
+                    runCatching { h.prioritizeFiles(prios) }
+                }
+            }
+            records[infoHash]?.let { records[infoHash] = it.copy(sequential = enabled) }
+            runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
             saveManifest()
+            logDiag("Sequential mode set to $enabled for ${infoHash.take(8)}")
             refreshSnapshot()
         }
     }
 
-    private fun prioritizeVideoEndpoints(handle: TorrentHandle, ti: TorrentInfo) {
+    suspend fun getTorrentFiles(infoHash: String): List<TorrentFileItem> = withContext(Dispatchers.IO) {
+        val h = findHandle(infoHash) ?: return@withContext emptyList()
+        val ti = runCatching { h.torrentFile() }.getOrNull()?.takeIf { it.isValid } ?: return@withContext emptyList()
+        val fs = ti.files()
+        val prios = runCatching { h.filePriorities() }.getOrNull()
+        val prog = runCatching { h.fileProgress(TorrentHandle.PIECE_GRANULARITY) }.getOrNull()
+        val numFiles = fs.numFiles()
+        (0 until numFiles).map { idx ->
+            val path = fs.filePath(idx)
+            val size = fs.fileSize(idx)
+            val isSelected = prios == null || idx >= prios.size || prios[idx] != Priority.IGNORE
+            val downloaded = if (isSelected && prog != null && idx < prog.size) {
+                prog[idx].coerceIn(0L, size)
+            } else 0L
+            TorrentFileItem(
+                index = idx,
+                path = path,
+                sizeBytes = size,
+                downloadedBytes = downloaded,
+                selected = isSelected,
+                isDangerous = TorrentSafety.isDangerousFile(path),
+                isVideo = FilenameParser.isVideoFile(File(path).name)
+            )
+        }
+    }
+
+    suspend fun updateFileSelection(infoHash: String, selectedIndices: Set<Int>): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val fs = ti.files()
-            var bestIdx = -1
-            var bestSize = -1L
-            for (i in 0 until fs.numFiles()) {
-                val name = File(fs.filePath(i)).name
-                if (FilenameParser.isVideoFile(name) && fs.fileSize(i) > bestSize) {
-                    bestSize = fs.fileSize(i)
-                    bestIdx = i
+            val h = findHandle(infoHash) ?: error("Torrent not found.")
+            val ti = h.torrentFile()?.takeIf { it.isValid } ?: error("Torrent metadata is not ready yet.")
+            val numFiles = ti.numFiles()
+            require(selectedIndices.any { it in 0 until numFiles }) { "Select at least one file." }
+            val chosenSet = selectedIndices.filter { it in 0 until numFiles }.toSet()
+            val priorities = Array(numFiles) { idx ->
+                if (idx in chosenSet) Priority.DEFAULT else Priority.IGNORE
+            }
+            val prevPrios = runCatching { h.filePriorities() }.getOrNull()
+            val addedMoreFiles = prevPrios != null && chosenSet.any { idx ->
+                idx < prevPrios.size && prevPrios[idx] == Priority.IGNORE
+            }
+            runCatching { h.clearPieceDeadlines() }
+            h.prioritizeFiles(priorities)
+            val rec = records[infoHash]
+            if (rec != null) {
+                records[infoHash] = rec.copy(
+                    selectedFileIndices = chosenSet.sorted(),
+                    pausedByUser = if (addedMoreFiles) false else rec.pausedByUser,
+                    ratioStopped = if (addedMoreFiles) false else rec.ratioStopped
+                )
+                if (rec.sequential) {
+                    prioritizeVideoEndpoints(h, ti, priorities)
                 }
             }
+            if (addedMoreFiles) {
+                sortedHashes.remove(infoHash)
+                h.unsetFlags(TorrentFlags.PAUSED)
+                h.setFlags(TorrentFlags.AUTO_MANAGED)
+                h.resume()
+                TorrentForegroundService.startOrUpdate(context)
+            }
+            runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+            saveManifest()
+            logDiag("Updated file selection for ${infoHash.take(8)}: ${chosenSet.size}/$numFiles files selected")
+            refreshSnapshot()
+        }
+    }
+
+    private fun prioritizeVideoEndpoints(
+        handle: TorrentHandle,
+        ti: TorrentInfo,
+        priorities: Array<Priority>? = null
+    ) {
+        runCatching {
+            val fs = ti.files()
+            val prios = priorities ?: runCatching { handle.filePriorities() }.getOrNull()
+            val prog = runCatching { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY) }.getOrNull()
+            var targetIdx = -1
+            var fallbackIdx = -1
+            for (i in 0 until fs.numFiles()) {
+                if (prios != null && i < prios.size && prios[i] == Priority.IGNORE) continue
+                val name = File(fs.filePath(i)).name
+                if (!FilenameParser.isVideoFile(name)) continue
+                if (fallbackIdx < 0) fallbackIdx = i
+                val size = fs.fileSize(i)
+                val done = if (prog != null && i < prog.size) prog[i] else 0L
+                if (size > 0L && done < size) {
+                    targetIdx = i
+                    break
+                }
+            }
+            val bestIdx = if (targetIdx >= 0) targetIdx else fallbackIdx
             if (bestIdx < 0) return
             val firstPiece = fs.pieceIndexAtFile(bestIdx)
             val lastPiece = fs.lastPieceIndexAtFile(bestIdx)
-            val numPieces = ti.numPieces()
-            for (p in firstPiece..minOf(firstPiece + 3, lastPiece, numPieces - 1)) {
+            val (headRange, tailRange) = TorrentSelectionMath.computeSequentialPieceRanges(
+                firstPiece = firstPiece,
+                lastPiece = lastPiece,
+                numPieces = ti.numPieces()
+            )
+            var deadlineMs = 0
+            for (p in headRange) {
                 handle.piecePriority(p, Priority.TOP_PRIORITY)
+                runCatching { handle.setPieceDeadline(p, deadlineMs) }
+                deadlineMs += 150
             }
-            for (p in maxOf(firstPiece, lastPiece - 1)..minOf(lastPiece, numPieces - 1)) {
+            for (p in tailRange) {
                 handle.piecePriority(p, Priority.TOP_PRIORITY)
+                runCatching { handle.setPieceDeadline(p, deadlineMs) }
+                deadlineMs += 150
             }
         }
     }
@@ -790,6 +1019,8 @@ class AndroidTorrentEngine @Inject constructor(
             AlertType.FILE_ERROR.swig(),
             AlertType.LISTEN_SUCCEEDED.swig(),
             AlertType.LISTEN_FAILED.swig(),
+            AlertType.INCOMING_CONNECTION.swig(),
+            AlertType.EXTERNAL_IP.swig(),
             AlertType.DHT_BOOTSTRAP.swig(),
             AlertType.DHT_ERROR.swig(),
             AlertType.TRACKER_REPLY.swig(),
@@ -812,11 +1043,20 @@ class AndroidTorrentEngine @Inject constructor(
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
                     logDiag("ADD_TORRENT: ${a.message()}")
+                    // Never race startDownload while it is still applying file priorities on a paused handle
+                    if (hash in initializingHashes) return
                     val rec = records[hash]
                     if (rec != null && !rec.pausedByUser && !rec.ratioStopped) {
                         scope.launch {
-                            val trackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
-                            ensureActiveAndInjectTrackers(h, trackers, null, rec.sequential)
+                            val fresh = findHandle(hash) ?: return@launch
+                            val ti = runCatching { fresh.torrentFile() }.getOrNull()
+                            val prios = if (ti != null && ti.isValid && rec.selectedFileIndices != null) {
+                                val chosen = rec.selectedFileIndices.toSet()
+                                Array(ti.numFiles()) { idx -> if (idx in chosen) Priority.DEFAULT else Priority.IGNORE }
+                            } else null
+                            val magnetTrackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+                            val extra = if (ti != null && ti.isValid && ti.isPrivate) emptyList() else (magnetTrackers + TorrentSelectionMath.PUBLIC_TRACKERS).distinct()
+                            ensureActiveAndInjectTrackers(fresh, extra, prios, rec.sequential)
                         }
                     }
                 }
@@ -835,18 +1075,32 @@ class AndroidTorrentEngine @Inject constructor(
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
                     logDiag("METADATA_RECEIVED: ${a.message()}")
+                    if (hash in initializingHashes || !records.containsKey(hash)) return
                     scope.launch {
-                        val ti = h.torrentFile() ?: return@launch
+                        val fresh = findHandle(hash) ?: return@launch
+                        val ti = runCatching { fresh.torrentFile() }.getOrNull()?.takeIf { it.isValid } ?: return@launch
                         records[hash]?.let { rec ->
-                            records[hash] = rec.copy(name = ti.name().ifBlank { rec.name })
-                            if (rec.sequential) prioritizeVideoEndpoints(h, ti)
+                            val fs = ti.files()
+                            val chosenSet = rec.selectedFileIndices?.filter { it in 0 until fs.numFiles() }?.toSet()
+                                ?: (0 until fs.numFiles()).filter { !TorrentSafety.isDangerousFile(fs.filePath(it)) }.toSet()
+                                    .ifEmpty { (0 until fs.numFiles()).toSet() }
+                            val prios = Array(fs.numFiles()) { idx ->
+                                if (idx in chosenSet) Priority.DEFAULT else Priority.IGNORE
+                            }
+                            records[hash] = rec.copy(
+                                name = ti.name().ifBlank { rec.name },
+                                selectedFileIndices = chosenSet.sorted()
+                            )
+                            fresh.prioritizeFiles(prios)
+                            if (rec.sequential) prioritizeVideoEndpoints(fresh, ti, prios)
                             if (!rec.pausedByUser && !rec.ratioStopped) {
-                                val trackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
-                                ensureActiveAndInjectTrackers(h, trackers, null, rec.sequential)
+                                val magnetTrackers = rec.magnetUri?.let { extractMagnetTrackers(it) }.orEmpty()
+                                val extra = if (ti.isPrivate) emptyList() else (magnetTrackers + TorrentSelectionMath.PUBLIC_TRACKERS).distinct()
+                                ensureActiveAndInjectTrackers(fresh, extra, prios, rec.sequential)
                             }
                             saveManifest()
                         }
-                        runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+                        runCatching { fresh.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
                     }
                 }
                 AlertType.TORRENT_FINISHED -> {
@@ -855,7 +1109,10 @@ class AndroidTorrentEngine @Inject constructor(
                     if (!h.isValid) return
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
                     logDiag("TORRENT_FINISHED: ${a.message()}")
-                    scope.launch { handleTorrentFinished(hash, h) }
+                    scope.launch {
+                        val fresh = findHandle(hash) ?: return@launch
+                        handleTorrentFinished(hash, fresh)
+                    }
                 }
                 AlertType.STORAGE_MOVED -> {
                     val a = alert as? StorageMovedAlert ?: return
@@ -864,12 +1121,13 @@ class AndroidTorrentEngine @Inject constructor(
                     val hash = h.infoHash().toHex().lowercase(Locale.ROOT)
                     logDiag("STORAGE_MOVED: ${a.message()}")
                     scope.launch {
-                        val moved = h.savePath()
+                        val fresh = findHandle(hash) ?: return@launch
+                        val moved = fresh.savePath()
                         records[hash]?.let {
                             records[hash] = it.copy(savePath = moved)
                             saveManifest()
                         }
-                        runCatching { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
+                        runCatching { fresh.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
                         LibraryScanWorker.enqueueImmediateScan(context)
                         refreshSnapshot()
                     }
@@ -889,15 +1147,33 @@ class AndroidTorrentEngine @Inject constructor(
                     logDiag("FILE_ERROR: $msg")
                     _statusBanner.value = "Storage error: $msg"
                 }
-                AlertType.LISTEN_SUCCEEDED,
-                AlertType.LISTEN_FAILED,
+                AlertType.PORTMAP -> {
+                    portMapOk.set(true)
+                    portMapFailed.set(false)
+                    logDiag("PORTMAP: ${alert.message()}")
+                }
+                AlertType.PORTMAP_ERROR -> {
+                    if (!portMapOk.get()) portMapFailed.set(true)
+                    logDiag("PORTMAP_ERROR: ${alert.message()}")
+                }
+                AlertType.INCOMING_CONNECTION -> {
+                    incomingPeerSeen.set(true)
+                }
+                AlertType.LISTEN_SUCCEEDED -> {
+                    listenOk.set(true)
+                    listenFailed.set(false)
+                    logDiag("LISTEN_SUCCEEDED: ${alert.message()}")
+                }
+                AlertType.LISTEN_FAILED -> {
+                    if (!listenOk.get()) listenFailed.set(true)
+                    logDiag("LISTEN_FAILED: ${alert.message()}")
+                }
+                AlertType.EXTERNAL_IP,
                 AlertType.DHT_BOOTSTRAP,
                 AlertType.DHT_ERROR,
                 AlertType.TRACKER_REPLY,
                 AlertType.TRACKER_ERROR,
                 AlertType.TRACKER_WARNING,
-                AlertType.PORTMAP,
-                AlertType.PORTMAP_ERROR,
                 AlertType.METADATA_FAILED,
                 AlertType.STORAGE_MOVED_FAILED,
                 AlertType.STATE_CHANGED -> {
@@ -922,9 +1198,12 @@ class AndroidTorrentEngine @Inject constructor(
             return
         }
         val fs = ti.files()
-        val entries = (0 until fs.numFiles()).map { idx ->
-            TorrentFileEntry(relativePath = fs.filePath(idx), sizeBytes = fs.fileSize(idx))
-        }
+        val prios = runCatching { handle.filePriorities() }.getOrNull()
+        val entries = (0 until fs.numFiles())
+            .filter { idx -> prios == null || idx >= prios.size || prios[idx] != Priority.IGNORE }
+            .map { idx ->
+                TorrentFileEntry(relativePath = fs.filePath(idx), sizeBytes = fs.fileSize(idx))
+            }
         val currentSaveDir = File(handle.savePath())
         val libRoot = libraryRootForSorting(currentSaveDir)
         val plan = TorrentAutoSorter.planSort(
@@ -1011,6 +1290,8 @@ class AndroidTorrentEngine @Inject constructor(
         val handles = runCatching { SessionHandle(mgr.swig()).torrents() }.getOrDefault(emptyList())
         val items = mutableListOf<TorrentItemUi>()
         var activeDownloads = 0
+        var totalSeeds = 0
+        var totalPeers = 0
 
         for (h in handles) {
             if (!h.isValid) continue
@@ -1022,14 +1303,51 @@ class AndroidTorrentEngine @Inject constructor(
                 savePath = h.savePath()
             ).also { records[hash] = it }
 
+            val ti = runCatching { h.torrentFile() }.getOrNull()?.takeIf { it.isValid }
+            val prios = if (ti != null) runCatching { h.filePriorities() }.getOrNull() else null
+            val fileProg = if (ti != null) runCatching { h.fileProgress(TorrentHandle.PIECE_GRANULARITY) }.getOrNull() else null
+
+            var selectedFileSizesSum = 0L
+            var selectedFileProgressSum = -1L
+            var selectedFileCount = 0
+            var totalFileCount = 0
+            var torrentTotalBytes = ti?.totalSize() ?: st.total()
+            val selectedPaths = mutableListOf<String>()
+
+            if (ti != null) {
+                val fs = ti.files()
+                totalFileCount = fs.numFiles()
+                if (fileProg != null) selectedFileProgressSum = 0L
+                for (i in 0 until totalFileCount) {
+                    val isSelected = prios == null || i >= prios.size || prios[i] != Priority.IGNORE
+                    if (isSelected) {
+                        val fSize = fs.fileSize(i)
+                        selectedFileCount++
+                        selectedFileSizesSum += fSize
+                        if (fileProg != null && i < fileProg.size) {
+                            selectedFileProgressSum += fileProg[i].coerceIn(0L, fSize)
+                        }
+                        selectedPaths.add(fs.filePath(i))
+                    }
+                }
+            }
+
             val isPausedFlag = (st.flags().and_(TorrentFlags.PAUSED)).non_zero()
-            val totalWanted = st.totalWanted().coerceAtLeast(st.total())
-            val totalDone = st.totalWantedDone().coerceAtLeast(st.totalDone())
-            val progress = if (totalWanted > 0L) (totalDone.toFloat() / totalWanted.toFloat()).coerceIn(0f, 1f) else st.progress().coerceIn(0f, 1f)
             val dlRate = st.downloadPayloadRate().toLong().coerceAtLeast(0L)
             val ulRate = st.uploadPayloadRate().toLong().coerceAtLeast(0L)
-            val remaining = (totalWanted - totalDone).coerceAtLeast(0L)
-            val eta = if (dlRate > 0L && remaining > 0L) remaining / dlRate else -1L
+            val selStats = TorrentSelectionMath.computeSelectedStats(
+                totalWanted = st.totalWanted(),
+                totalWantedDone = st.totalWantedDone(),
+                selectedFileSizesSum = selectedFileSizesSum,
+                downloadRateBps = dlRate,
+                selectedFileProgressSum = selectedFileProgressSum
+            )
+            val totalWanted = selStats.selectedTotalBytes
+            val totalDone = selStats.selectedDownloadedBytes
+            val remaining = selStats.remainingBytes
+            val progress = selStats.progress
+            val eta = selStats.etaSeconds
+            if (torrentTotalBytes <= 0L) torrentTotalBytes = totalWanted
             val allDown = st.allTimeDownload().coerceAtLeast(totalDone)
             val ratio = if (allDown > 0L) st.allTimeUpload().toFloat() / allDown.toFloat() else 0f
 
@@ -1045,7 +1363,7 @@ class AndroidTorrentEngine @Inject constructor(
 
             val uiState = when {
                 st.errorCode().isError -> TorrentState.ERROR
-                isPausedFlag && (st.isFinished || progress >= 0.999f) -> TorrentState.COMPLETED
+                isPausedFlag && (st.isFinished || (totalWanted > 0L && progress >= 0.999f)) -> TorrentState.COMPLETED
                 isPausedFlag -> TorrentState.PAUSED
                 st.state() == TorrentStatus.State.DOWNLOADING_METADATA -> TorrentState.FETCHING_METADATA
                 st.state() == TorrentStatus.State.CHECKING_FILES || st.state() == TorrentStatus.State.CHECKING_RESUME_DATA -> TorrentState.CHECKING
@@ -1058,32 +1376,37 @@ class AndroidTorrentEngine @Inject constructor(
             if (uiState == TorrentState.DOWNLOADING || uiState == TorrentState.FETCHING_METADATA || uiState == TorrentState.CHECKING) {
                 activeDownloads++
             }
+            totalSeeds += st.numSeeds().coerceAtLeast(0)
+            totalPeers += st.numPeers().coerceAtLeast(0)
 
-            val ti = runCatching { h.torrentFile() }.getOrNull()
-            val filePaths = if (ti != null && ti.isValid) {
-                val fs = ti.files()
-                (0 until fs.numFiles()).map { fs.filePath(it) }
-            } else emptyList()
-            val dangerous = TorrentSafety.findDangerousFiles(filePaths)
+            val dangerous = TorrentSafety.findDangerousFiles(selectedPaths)
 
             var primaryVideoPath: String? = null
             var canWatchNow = false
-            if (ti != null && ti.isValid) {
+            if (ti != null) {
                 val fs = ti.files()
-                var bestIdx = -1
-                var bestSize = -1L
+                val prog = runCatching { h.fileProgress(TorrentHandle.PIECE_GRANULARITY) }.getOrNull()
+                var firstActiveVideo = -1
+                var firstSelectedVideo = -1
                 for (i in 0 until fs.numFiles()) {
+                    if (prios != null && i < prios.size && prios[i] == Priority.IGNORE) continue
                     val rel = fs.filePath(i)
-                    if (FilenameParser.isVideoFile(File(rel).name) && fs.fileSize(i) > bestSize) {
-                        bestSize = fs.fileSize(i)
-                        bestIdx = i
+                    if (!FilenameParser.isVideoFile(File(rel).name)) continue
+                    if (firstSelectedVideo < 0) firstSelectedVideo = i
+                    val size = fs.fileSize(i)
+                    val done = if (prog != null && i < prog.size) prog[i] else 0L
+                    if (size > 0L && done < size && firstActiveVideo < 0) {
+                        firstActiveVideo = i
                     }
                 }
+                val bestIdx = if (firstActiveVideo >= 0) firstActiveVideo else firstSelectedVideo
                 if (bestIdx >= 0) {
                     val f = File(h.savePath(), fs.filePath(bestIdx))
                     primaryVideoPath = f.absolutePath
-                    if (f.isFile) {
-                        if (st.isFinished || st.isSeeding || progress >= 0.999f) {
+                    if (f.isFile && f.length() > 0L) {
+                        val fileSize = fs.fileSize(bestIdx)
+                        val fileDone = if (prog != null && bestIdx < prog.size) prog[bestIdx] else 0L
+                        if (st.isFinished || st.isSeeding || progress >= 0.999f || (fileSize > 0L && fileDone >= fileSize)) {
                             canWatchNow = true
                         } else if (rec.sequential) {
                             val firstP = fs.pieceIndexAtFile(bestIdx)
@@ -1103,6 +1426,10 @@ class AndroidTorrentEngine @Inject constructor(
                     progress = progress,
                     downloadedBytes = totalDone,
                     totalBytes = totalWanted,
+                    remainingBytes = remaining,
+                    torrentTotalBytes = torrentTotalBytes,
+                    selectedFileCount = selectedFileCount,
+                    totalFileCount = totalFileCount,
                     downloadRateBps = dlRate,
                     uploadRateBps = ulRate,
                     etaSeconds = eta,
@@ -1124,13 +1451,23 @@ class AndroidTorrentEngine @Inject constructor(
             )
         }
 
+        val portReachable: Boolean? = when {
+            incomingPeerSeen.get() || portMapOk.get() -> true
+            listenFailed.get() || (portMapFailed.get() && !incomingPeerSeen.get()) -> false
+            else -> null
+        }
+
         _torrents.value = items.sortedByDescending { it.addedAtMs }
         _stats.value = TorrentSessionStats(
             engineReady = true,
             totalDownloadRateBps = mgr.downloadRate().coerceAtLeast(0L),
             totalUploadRateBps = mgr.uploadRate().coerceAtLeast(0L),
+            totalSeeds = totalSeeds,
+            totalPeers = totalPeers,
             dhtNodes = mgr.dhtNodes().coerceAtLeast(0L),
             activeCount = activeDownloads,
+            listenPort = boundListenPort.takeIf { it > 0 } ?: cfg.listenPort,
+            portReachable = portReachable,
             waitingForWifi = waitingForWifi,
             engineError = null
         )
@@ -1148,9 +1485,15 @@ class AndroidTorrentEngine @Inject constructor(
                 if (rec.pausedByUser || rec.ratioStopped) flags = flags.or_(TorrentFlags.PAUSED)
 
                 if (tFile.isFile) {
-                    mgr.download(TorrentInfo(tFile), saveDir, rFile, null, null, flags)
+                    val ti = TorrentInfo(tFile)
+                    val prios = rec.selectedFileIndices?.let { saved ->
+                        val chosen = saved.toSet()
+                        Array(ti.numFiles()) { idx -> if (idx in chosen) Priority.DEFAULT else Priority.IGNORE }
+                    }
+                    mgr.download(ti, saveDir, rFile, prios, null, flags)
                 } else if (!rec.magnetUri.isNullOrBlank()) {
-                    mgr.download(rec.magnetUri, saveDir, flags)
+                    val mFlags = if (rec.selectedFileIndices != null) flags.or_(TorrentFlags.STOP_WHEN_READY) else flags
+                    mgr.download(TorrentSelectionMath.appendPublicTrackersToMagnet(rec.magnetUri), saveDir, mFlags)
                 }
                 if (rec.autoSortStatus == AutoSortStatus.SORTED || rec.autoSortStatus == AutoSortStatus.UNSORTED) {
                     sortedHashes.add(rec.infoHash)

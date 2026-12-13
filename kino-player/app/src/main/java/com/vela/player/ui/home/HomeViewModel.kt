@@ -8,6 +8,7 @@ import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.data.scanner.LibraryScanWorker
 import com.vela.player.data.scanner.LibraryScanner
 import com.vela.player.data.scanner.ScanStatus
+import com.vela.player.data.sync.KinoSyncManager
 import com.vela.player.domain.model.HomeLibraryData
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,8 +29,17 @@ data class HomeUiState(
 class HomeViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: LibraryRepository,
-    private val scanner: LibraryScanner
+    private val scanner: LibraryScanner,
+    private val syncManager: KinoSyncManager
 ) : ViewModel() {
+
+    init {
+        syncManager.pullIfDueAsync()
+    }
+
+    fun pullSyncIfDue() {
+        syncManager.pullIfDueAsync()
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.homeLibraryFlow,

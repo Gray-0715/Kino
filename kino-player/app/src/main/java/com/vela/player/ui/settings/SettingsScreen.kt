@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,7 +44,12 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -98,10 +104,18 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val history by viewModel.watchHistory.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var hasAllFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+    var batteryUnrestricted by remember { mutableStateOf(com.vela.player.ui.downloads.isBatteryOptimizationIgnored(context)) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         hasAllFiles = Environment.isExternalStorageManager()
+        batteryUnrestricted = com.vela.player.ui.downloads.isBatteryOptimizationIgnored(context)
+    }
+    val batteryExemptionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        batteryUnrestricted = com.vela.player.ui.downloads.isBatteryOptimizationIgnored(context)
     }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -140,7 +154,8 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         SnackbarHost(hostState = snackbarHostState)
 
@@ -151,7 +166,7 @@ fun SettingsScreen(
         )
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().widthIn(max = 880.dp),
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
@@ -545,7 +560,107 @@ fun SettingsScreen(
                 }
             }
 
-            // 6b. Downloads (BitTorrent)
+            // 6b. Cross-Device Sync (Optional — OFF by default)
+            item(key = "cross_device_sync") {
+                val sCfg = settings.sync
+                var serverUrlText by remember(sCfg.serverUrl) { mutableStateOf(sCfg.serverUrl) }
+                var deviceNameText by remember(sCfg.deviceName) { mutableStateOf(sCfg.deviceName) }
+                var tokenText by remember(sCfg.authToken) { mutableStateOf(sCfg.authToken) }
+                var showToken by remember { mutableStateOf(false) }
+
+                SettingsGroupCard(title = "Cross-device sync", icon = Icons.Rounded.Sync) {
+                    SettingsToggleRow(
+                        title = "Enable cross-device sync",
+                        subtitle = if (sCfg.enabled) "Syncs watch progress, watched state & series covers over HTTPS" else "Off · Fully offline",
+                        checked = sCfg.enabled,
+                        onCheckedChange = { checked ->
+                            viewModel.updateSyncSettings { it.copy(enabled = checked) }
+                        }
+                    )
+
+                    OutlinedTextField(
+                        value = serverUrlText,
+                        onValueChange = { v ->
+                            serverUrlText = v
+                            viewModel.updateSyncSettings { it.copy(serverUrl = v) }
+                        },
+                        label = { Text("Server URL (https://…)") },
+                        placeholder = { Text("https://yourdomain.com/kino-sync") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = deviceNameText,
+                        onValueChange = { v ->
+                            deviceNameText = v
+                            viewModel.updateSyncSettings { it.copy(deviceName = v) }
+                        },
+                        label = { Text("Device name") },
+                        placeholder = { Text("Galaxy S25 / Galaxy Tab") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = tokenText,
+                        onValueChange = { v ->
+                            tokenText = v
+                            viewModel.updateSyncSettings { it.copy(authToken = v) }
+                        },
+                        label = { Text("Secret device token") },
+                        singleLine = true,
+                        visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showToken = !showToken }) {
+                                Icon(
+                                    imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showToken) "Hide token" else "Show token"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    val effectiveLastSync = maxOf(syncState.lastSyncAtMs, sCfg.lastSyncAtMs)
+                    val lastSyncLabel = if (effectiveLastSync > 0L) {
+                        "Last sync: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(effectiveLastSync))}"
+                    } else {
+                        "Last sync: Never"
+                    }
+                    val statusLine = syncState.statusMessage.ifBlank { sCfg.lastStatus }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (syncState.pendingCount > 0) "$lastSyncLabel · ${syncState.pendingCount} queued" else lastSyncLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (statusLine.isNotBlank()) {
+                            Text(
+                                text = statusLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (syncState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Button(
+                        enabled = sCfg.enabled && !syncState.isSyncing,
+                        onClick = { viewModel.syncNow() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (syncState.isSyncing) "Syncing…" else "Sync now")
+                    }
+                }
+            }
+
+            // 6c. Downloads (BitTorrent)
             item(key = "downloads_settings") {
                 val tCfg = settings.torrent
                 var saveFolderText by remember(tCfg.saveFolder) { mutableStateOf(tCfg.saveFolder) }
@@ -583,6 +698,32 @@ fun SettingsScreen(
                             viewModel.updateTorrentSettings { it.copy(wifiOnly = checked) }
                         }
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Unrestricted battery", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (batteryUnrestricted) "Granted · Background downloads run at full speed"
+                                else "Recommended so Android doesn't throttle active downloads",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!batteryUnrestricted) {
+                            OutlinedButton(
+                                onClick = {
+                                    com.vela.player.ui.downloads.launchBatteryExemptionRequest(context, batteryExemptionLauncher)
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Allow") }
+                        } else {
+                            Text("Enabled", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(

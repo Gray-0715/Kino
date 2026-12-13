@@ -11,6 +11,7 @@
 keystore/
 keystore.properties
 local.properties
+kino-sync-server/config.php
 
 # Databases & local app data (anchored so Kotlin package directories named "data" are NEVER ignored)
 *.db

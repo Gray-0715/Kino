@@ -89,12 +89,17 @@ class DownloadsViewModel @Inject constructor(
     fun resume(infoHash: String) = engine.resume(infoHash)
     fun remove(infoHash: String, deleteFiles: Boolean) = engine.remove(infoHash, deleteFiles)
     fun enableSequentialForWatch(infoHash: String) = engine.enableSequentialForWatch(infoHash)
+    fun setSequential(infoHash: String, enabled: Boolean) = engine.setSequential(infoHash, enabled)
     fun forceReannounce(infoHash: String) = engine.forceReannounce(infoHash)
     fun setWifiOnly(enabled: Boolean) {
         viewModelScope.launch { engine.setWifiOnly(enabled) }
     }
     suspend fun getDiagnostics(infoHash: String): com.vela.player.data.torrent.TorrentDiagnostics =
         engine.getDiagnostics(infoHash)
+    suspend fun getTorrentFiles(infoHash: String): List<com.vela.player.data.torrent.TorrentFileItem> =
+        engine.getTorrentFiles(infoHash)
+    suspend fun updateFileSelection(infoHash: String, selectedIndices: Set<Int>): Result<Unit> =
+        engine.updateFileSelection(infoHash, selectedIndices)
     fun clearError() { _errorMessage.value = null }
     fun clearBanner() = engine.clearStatusBanner()
 }

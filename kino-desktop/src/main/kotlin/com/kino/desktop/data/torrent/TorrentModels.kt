@@ -26,14 +26,14 @@ data class TorrentSettings(
     val autoSortOnComplete: Boolean = true,
     val downloadLimitKbps: Int = 0, // 0 = unlimited
     val uploadLimitKbps: Int = 0,   // 0 = unlimited
-    val maxActiveDownloads: Int = 3,
+    val maxActiveDownloads: Int = 5,
     val stopSeedRatio: Float = 1.0f, // 0f = seed indefinitely; default 1.0
-    val listenPort: Int = 6881
+    val listenPort: Int = 51413
 )
 
 enum class TorrentState(val label: String) {
     QUEUED("Queued"),
-    FETCHING_METADATA("Fetching metadata"),
+    FETCHING_METADATA("Metadata"),
     CHECKING("Checking"),
     DOWNLOADING("Downloading"),
     SEEDING("Seeding"),
@@ -59,6 +59,19 @@ data class TorrentFilePreview(
     val isVideo: Boolean = false
 )
 
+data class TorrentFileItem(
+    val index: Int,
+    val path: String,
+    val sizeBytes: Long,
+    val downloadedBytes: Long,
+    val selected: Boolean,
+    val isDangerous: Boolean = TorrentSafety.isDangerousFile(path),
+    val isVideo: Boolean = false
+) {
+    val progress: Float
+        get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
 data class TorrentAddPreview(
     val sourceUriOrPath: String,
     val torrentBytes: ByteArray?,
@@ -79,6 +92,10 @@ data class TorrentItemUi(
     val progress: Float,
     val downloadedBytes: Long,
     val totalBytes: Long,
+    val remainingBytes: Long = (totalBytes - downloadedBytes).coerceAtLeast(0L),
+    val torrentTotalBytes: Long = totalBytes,
+    val selectedFileCount: Int = 0,
+    val totalFileCount: Int = 0,
     val downloadRateBps: Long,
     val uploadRateBps: Long,
     val etaSeconds: Long,
@@ -110,8 +127,92 @@ data class PersistedTorrentRecord(
     val sequential: Boolean = false,
     val pausedByUser: Boolean = false,
     val ratioStopped: Boolean = false,
+    val selectedFileIndices: List<Int>? = null,
     val addedAtMs: Long = System.currentTimeMillis()
 )
+
+data class SelectedProgressStats(
+    val selectedTotalBytes: Long,
+    val selectedDownloadedBytes: Long,
+    val remainingBytes: Long,
+    val progress: Float,
+    val etaSeconds: Long
+)
+
+object TorrentSelectionMath {
+    val PUBLIC_TRACKERS: List<String> = listOf(
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://tracker.bittor.pw:1337/announce",
+        "udp://p4p.arenabg.com:1337/announce",
+        "udp://tracker.torrent.eu.org:451/announce"
+    )
+
+    fun computeSelectedStats(
+        totalWanted: Long,
+        totalWantedDone: Long,
+        selectedFileSizesSum: Long,
+        downloadRateBps: Long,
+        selectedFileProgressSum: Long = -1L
+    ): SelectedProgressStats {
+        // Prefer exact sum of selected file sizes over libtorrent's piece-aligned totalWanted()
+        // so boundary pieces overlapping unselected neighbors never inflate displayed size.
+        val targetTotal = when {
+            selectedFileSizesSum > 0L -> selectedFileSizesSum
+            totalWanted > 0L -> totalWanted
+            else -> 0L
+        }
+        val rawDone = if (selectedFileProgressSum >= 0L) selectedFileProgressSum else totalWantedDone
+        val done = if (targetTotal > 0L) rawDone.coerceIn(0L, targetTotal) else 0L
+        val remaining = (targetTotal - done).coerceAtLeast(0L)
+        val progress = if (targetTotal > 0L) (done.toFloat() / targetTotal.toFloat()).coerceIn(0f, 1f) else 0f
+        val eta = if (downloadRateBps > 0L && remaining > 0L) remaining / downloadRateBps else -1L
+        return SelectedProgressStats(
+            selectedTotalBytes = targetTotal,
+            selectedDownloadedBytes = done,
+            remainingBytes = remaining,
+            progress = progress,
+            etaSeconds = eta
+        )
+    }
+
+    fun computeSequentialPieceRanges(
+        firstPiece: Int,
+        lastPiece: Int,
+        numPieces: Int,
+        headCount: Int = 6,
+        tailCount: Int = 3
+    ): Pair<IntRange, IntRange> {
+        if (numPieces <= 0 || firstPiece < 0 || lastPiece < firstPiece) {
+            return IntRange.EMPTY to IntRange.EMPTY
+        }
+        val clampedFirst = firstPiece.coerceIn(0, numPieces - 1)
+        val clampedLast = lastPiece.coerceIn(clampedFirst, numPieces - 1)
+        val headEnd = minOf(clampedFirst + (headCount - 1).coerceAtLeast(0), clampedLast)
+        val tailStart = maxOf(clampedFirst, clampedLast - (tailCount - 1).coerceAtLeast(0))
+        return (clampedFirst..headEnd) to (tailStart..clampedLast)
+    }
+
+    fun appendPublicTrackersToMagnet(magnet: String, trackers: List<String> = PUBLIC_TRACKERS): String {
+        val trimmed = magnet.trim()
+        if (!trimmed.startsWith("magnet:?", ignoreCase = true)) return trimmed
+        val existingLower = Regex("""[?&]tr=([^&]+)""", RegexOption.IGNORE_CASE)
+            .findAll(trimmed)
+            .mapNotNull { m -> runCatching { java.net.URLDecoder.decode(m.groupValues[1], "UTF-8").trim().lowercase(Locale.ROOT) }.getOrNull() }
+            .toSet()
+        val sb = StringBuilder(trimmed)
+        for (tr in trackers) {
+            if (tr.lowercase(Locale.ROOT) !in existingLower) {
+                val encoded = java.net.URLEncoder.encode(tr, "UTF-8")
+                sb.append("&tr=").append(encoded)
+            }
+        }
+        return sb.toString()
+    }
+}
 
 data class TrackerDiagnostic(
     val url: String,

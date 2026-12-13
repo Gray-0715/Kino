@@ -68,6 +68,7 @@ class PreviewTest {
     private val thumbs = ThumbnailGenerator(c)
     private val scanner = LibraryScanner(c, db, db.mediaDao(), db.seriesDao(), db.watchProgressDao(), db.mediaOverrideDao(), prefs, thumbs)
     private val repo = LibraryRepository(c, db.mediaDao(), db.seriesDao(), db.watchProgressDao(), db.seriesPreferencesDao(), db.mediaOverrideDao(), db.watchHistoryDao(), prefs, db, scanner, thumbs)
+    private val syncManager = com.vela.player.data.sync.KinoSyncManager(c, db, prefs, Json { ignoreUnknownKeys = true })
 
     private fun saveBitmap(bitmap: Bitmap, name: String, large: Boolean = false) {
         val file = File(System.getProperty("vela.preview.dir"), name + (if (large) "-large" else "") + ".png")
@@ -80,6 +81,8 @@ class PreviewTest {
         large: Boolean = false,
         landscape: Boolean = false,
         captureDialog: Boolean = false,
+        widthOverride: Int? = null,
+        heightOverride: Int? = null,
         content: @Composable () -> Unit
     ) {
         val instance = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -90,8 +93,8 @@ class PreviewTest {
             }
         }
         val view = act.findViewById<View>(android.R.id.content)
-        val w = if (landscape) 800 else 360
-        val h = if (landscape) 360 else 800
+        val w = widthOverride ?: if (landscape) 800 else 360
+        val h = heightOverride ?: if (landscape) 360 else 800
         repeat(10) {
             Thread.sleep(50)
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(70))
@@ -131,7 +134,7 @@ class PreviewTest {
 
     @Test
     fun screens() {
-        val home = HomeViewModel(c, repo, scanner)
+        val home = HomeViewModel(c, repo, scanner, syncManager)
         for (large in listOf(false, true)) {
             render("empty", large) { HomeScreen({}, {}, {}, viewModel = home) }
         }
@@ -169,7 +172,7 @@ class PreviewTest {
         val library = LibraryViewModel(repo)
         val series = SeriesDetailViewModel(SavedStateHandle(mapOf("seriesId" to "got")), repo)
         val backup = BackupManager(c, db.watchProgressDao(), db.seriesPreferencesDao(), db.mediaOverrideDao(), Json)
-        val settings = SettingsViewModel(c, prefs, scanner, repo, backup, TmdbMetadataFetcher(c, db.seriesDao(), prefs, Json))
+        val settings = SettingsViewModel(c, prefs, scanner, repo, backup, TmdbMetadataFetcher(c, db.seriesDao(), prefs, Json), syncManager)
         val sampleHistory = listOf(
             WatchHistoryEntity(1, "ep4", "Game of Thrones", "S1 · E4 · Cripples, Bastards, and Broken Things", now, 754_000L, 3_600_000L, null),
             WatchHistoryEntity(2, "mov1", "Interstellar", "Movie", now - 3_600_000L, 4_120_000L, 10_140_000L, null)
@@ -195,6 +198,11 @@ class PreviewTest {
                 }
             }
         }
+        // Verify tablet-width layouts (840x1280)
+        render("tablet-home", widthOverride = 840, heightOverride = 1280) { HomeScreen({}, {}, {}, viewModel = home) }
+        library.selectTab(LibraryTab.SERIES)
+        render("tablet-library", widthOverride = 840, heightOverride = 1280) { LibraryScreen({}, {}, viewModel = library) }
+        render("tablet-settings", widthOverride = 840, heightOverride = 1280) { SettingsScreen({}, viewModel = settings) }
 
         // Glance Widgets (Large 4x2 and Small 2x2)
         val widgetState = WidgetContinueState(

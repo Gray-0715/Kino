@@ -2,6 +2,8 @@
 
 **A Cinema Crimson offline-first media player suite for Windows Desktop and Android, featuring instant frame-accurate resume, smart series grouping, and hardware-accelerated playback.**
 
+Download the signed Android APK, Windows x64 installer, or Windows x64 portable ZIP from [GitHub Releases](https://github.com/Gray-0715/Kino/releases/latest).
+
 ---
 
 ## Key Features
@@ -9,6 +11,7 @@
 - **Cross-Device Offline Experience**: Built for both Windows (`kino-desktop`) and Android (`kino-player`) with a unified Cinema Crimson (`#E5223B`) & Obsidian Titanium (`#06070A` / `#11131A`) dark UI.
 - **Never Lose Your Place**: Content fingerprinting (`fileSize + SHA-256(head + mid + tail)`) survives file renames and moves, saves progress automatically, and captures exact last-stopped frames as Continue Watching covers.
 - **Smart Series & Sequence Grouping**: Automatically groups `S01E03`, `1x05`, anime `[Group] Title - 12`, folder seasons, multi-episode files, specials, and numbered releases.
+- **Optional Cross-Device Sync**: Sync watch progress, watched status, and series preferences between Android and Windows using [your own HTTPS server](kino-sync-server/README.md). Sync starts off and sends playback metadata only. Each device needs a local copy of the video.
 - **Pro Playback & Styled Subtitles**:
   - **Windows Desktop (`kino-desktop`)**: Compose Multiplatform + native `libmpv` OpenGL rendering, borderless multi-monitor-safe fullscreen, Win32 Taskbar progress & Jump Lists, global media keys, and drag-and-drop.
   - **Android (`kino-player`)**: Media3 + NextLib FFmpeg + native `libass` ASS/SSA subtitle rendering, 200% soft-limited volume boost, PiP, gesture controls, and Glance home screen widgets.

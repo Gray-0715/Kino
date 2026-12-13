@@ -14,6 +14,9 @@ import com.vela.player.data.preferences.UserSettings
 import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.data.scanner.BackupManager
 import com.vela.player.data.scanner.LibraryScanner
+import com.vela.player.data.sync.KinoSyncManager
+import com.vela.player.data.sync.SyncSettings
+import com.vela.player.data.sync.SyncUiState
 import com.vela.player.data.tmdb.TmdbMetadataFetcher
 import com.vela.player.data.torrent.TorrentSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,8 +36,11 @@ class SettingsViewModel @Inject constructor(
     private val libraryScanner: LibraryScanner,
     private val libraryRepository: LibraryRepository,
     private val backupManager: BackupManager,
-    private val tmdbMetadataFetcher: TmdbMetadataFetcher
+    private val tmdbMetadataFetcher: TmdbMetadataFetcher,
+    private val syncManager: KinoSyncManager
 ) : ViewModel() {
+
+    val syncState: StateFlow<SyncUiState> = syncManager.uiState
 
     val settings: StateFlow<UserSettings> = preferencesRepository.settingsFlow
         .stateIn(
@@ -133,6 +139,18 @@ class SettingsViewModel @Inject constructor(
 
     fun updateTorrentSettings(transform: (TorrentSettings) -> TorrentSettings) {
         viewModelScope.launch { preferencesRepository.updateTorrentSettings(transform) }
+    }
+
+    fun updateSyncSettings(transform: (SyncSettings) -> SyncSettings) {
+        viewModelScope.launch { preferencesRepository.updateSyncSettings(transform) }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            syncManager.syncNow()
+                .onSuccess { msg -> _statusMessage.value = msg }
+                .onFailure { err -> _statusMessage.value = err.message ?: "Sync failed" }
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {

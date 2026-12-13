@@ -64,8 +64,12 @@ if (Test-Path $stageExe) { Remove-Item -Force $stageExe }
 & $csc /nologo /optimize+ /platform:x64 /target:winexe "/win32icon:$launcherIcon" "/win32manifest:$launcherManifest" "/out:$stageExe" $launcherCs
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile KinoLauncher.cs (exit $LASTEXITCODE)" }
 
-# 1. Build portable ZIP (Kino-Windows-x64.zip)
-$zipOut = Join-Path $outDir "Kino-Windows-x64.zip"
+# 1. Build the versioned portable ZIP using the installer version.
+$installerScript = Join-Path $repo "packaging\kino-installer.iss"
+$versionLine = Select-String -LiteralPath $installerScript -Pattern '^#define MyAppVersion "([0-9.]+)"$'
+if (!$versionLine) { throw "Missing MyAppVersion in $installerScript" }
+$version = $versionLine.Matches[0].Groups[1].Value
+$zipOut = Join-Path $outDir "Kino-v$version-Windows-x64.zip"
 if (Test-Path $zipOut) { Remove-Item -Force $zipOut }
 Write-Output "Creating $zipOut ..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -80,7 +84,7 @@ $iscc = @(
 
 if ($iscc) {
     Write-Output "Building Windows installer with $iscc ..."
-    & $iscc "/DStageDir=$stageKino" "/DOutputDir=$outDir" (Join-Path $repo "packaging\kino-installer.iss")
+    & $iscc "/DStageDir=$stageKino" "/DOutputDir=$outDir" $installerScript
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 } else {
     Write-Warning "Inno Setup ISCC.exe not found; skipped installer build."

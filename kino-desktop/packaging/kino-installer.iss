@@ -1,6 +1,6 @@
 ; Kino Desktop — Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kino"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "Kino"
 #define MyAppExeName "Kino.exe"
 
@@ -15,7 +15,7 @@ AllowNoIcons=yes
 LicenseFile=..\LICENSE
 InfoBeforeFile=..\README-FRIENDS.txt
 OutputDir={#OutputDir}
-OutputBaseFilename=Kino-Setup-x64
+OutputBaseFilename=Kino-Setup-v{#MyAppVersion}-x64
 SetupIconFile=..\src\main\resources\icons\kino.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max

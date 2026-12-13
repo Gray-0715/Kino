@@ -95,6 +95,9 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.pullSyncIfDue()
+    }
 
     var selectedContinueAction by remember { mutableStateOf<ContinueWatchingCard?>(null) }
     var selectedSeriesAction by remember { mutableStateOf<SeriesCardModel?>(null) }

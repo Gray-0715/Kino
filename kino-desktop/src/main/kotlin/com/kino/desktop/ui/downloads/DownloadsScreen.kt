@@ -52,6 +52,7 @@ fun DownloadsScreen(
     var activePreview by remember { mutableStateOf<TorrentAddPreview?>(null) }
     var removeTarget by remember { mutableStateOf<TorrentItemUi?>(null) }
     var diagTargetHash by remember { mutableStateOf<String?>(null) }
+    var editFilesTarget by remember { mutableStateOf<TorrentItemUi?>(null) }
 
     fun inspectInput(raw: String) {
         val trimmed = raw.trim()
@@ -107,7 +108,7 @@ fun DownloadsScreen(
                     val subtitle = when {
                         stats.engineError != null -> stats.engineError!!
                         !stats.engineReady -> "Starting BitTorrent engine…"
-                        else -> "↓ ${TorrentFormatters.formatSpeed(stats.totalDownloadRateBps)}  ·  ↑ ${TorrentFormatters.formatSpeed(stats.totalUploadRateBps)}  ·  DHT ${stats.dhtNodes}"
+                        else -> "BitTorrent · ${stats.activeCount} active"
                     }
                     Text(
                         subtitle,
@@ -145,6 +146,13 @@ fun DownloadsScreen(
                         Text("Paste magnet", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+            }
+
+            if (stats.engineReady) {
+                DesktopSessionStatsStrip(
+                    stats = stats,
+                    modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 12.dp)
+                )
             }
 
             if (isInspecting) {
@@ -235,6 +243,7 @@ fun DownloadsScreen(
                             onResume = { engine.resume(item.infoHash) },
                             onRemove = { removeTarget = item },
                             onDiagnostics = { diagTargetHash = item.infoHash },
+                            onEditFiles = { editFilesTarget = item },
                             onOpenFolder = {
                                 val dir = File(item.savePath)
                                 if (dir.exists()) WindowsIntegration.openFolderInExplorer(dir)
@@ -244,16 +253,19 @@ fun DownloadsScreen(
                                 if (vp != null && File(vp).isFile) {
                                     onWatchFile(File(vp))
                                 } else {
-                                    engine.enableSequentialForWatch(item.infoHash)
+                                    engine.setSequential(item.infoHash, true)
                                     scope.launch {
                                         snackbarHostState.showSnackbar("Prioritizing start & end pieces for Watch Now…")
                                     }
                                 }
                             },
-                            onEnableSequential = {
-                                engine.enableSequentialForWatch(item.infoHash)
+                            onToggleSequential = { enabled ->
+                                engine.setSequential(item.infoHash, enabled)
                                 scope.launch {
-                                    snackbarHostState.showSnackbar("Sequential buffering enabled — Watch Now unlocks once header/footer pieces arrive.")
+                                    snackbarHostState.showSnackbar(
+                                        if (enabled) "Sequential download ON — prioritizing start & end pieces for early playback."
+                                        else "Sequential download OFF — switched back to rarest-first."
+                                    )
                                 }
                             }
                         )
@@ -398,6 +410,26 @@ fun DownloadsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editFilesTarget?.let { target ->
+        DesktopEditTorrentFilesDialog(
+            torrent = target,
+            loadFiles = { engine.getTorrentFiles(target.infoHash) },
+            onDismiss = { editFilesTarget = null },
+            onSave = { selectedSet ->
+                scope.launch {
+                    engine.updateFileSelection(target.infoHash, selectedSet)
+                        .onSuccess {
+                            editFilesTarget = null
+                            snackbarHostState.showSnackbar("File selection updated (${selectedSet.size} selected)")
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.message ?: "Failed to update files")
+                        }
+                }
             }
         )
     }
@@ -564,22 +596,64 @@ fun DownloadsScreen(
 }
 
 @Composable
+private fun DesktopSessionStatsStrip(
+    stats: TorrentSessionStats,
+    modifier: Modifier = Modifier
+) {
+    val portColor = when (stats.portReachable) {
+        true -> Color(0xFF34D399)
+        false -> Color(0xFFFBBF24)
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val portLabel = when (stats.portReachable) {
+        true -> "Port ${stats.listenPort}: Reachable (Yes)"
+        false -> "Port ${stats.listenPort}: Not reachable (No)"
+        null -> "Port ${stats.listenPort}: Checking…"
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "↓ ${TorrentFormatters.formatSpeed(stats.totalDownloadRateBps)}  ·  ↑ ${TorrentFormatters.formatSpeed(stats.totalUploadRateBps)}  ·  Seeds ${stats.totalSeeds}  ·  Peers ${stats.totalPeers}  ·  DHT ${stats.dhtNodes}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                portLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = portColor,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
 private fun TorrentDownloadCard(
     item: TorrentItemUi,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
     onDiagnostics: () -> Unit,
+    onEditFiles: () -> Unit,
     onOpenFolder: () -> Unit,
     onWatchNow: () -> Unit,
-    onEnableSequential: () -> Unit
+    onToggleSequential: (Boolean) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (item.hasDangerousFiles) MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+            if (item.hasDangerousFiles || item.state == TorrentState.ERROR) MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
@@ -603,6 +677,7 @@ private fun TorrentDownloadCard(
                             TorrentState.DOWNLOADING -> MaterialTheme.colorScheme.primary
                             TorrentState.SEEDING, TorrentState.COMPLETED -> Color(0xFF10B981)
                             TorrentState.ERROR -> MaterialTheme.colorScheme.error
+                            TorrentState.FETCHING_METADATA, TorrentState.CHECKING -> Color(0xFFFBBF24)
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         Surface(
@@ -615,6 +690,19 @@ private fun TorrentDownloadCard(
                                 color = badgeColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
+                        }
+                        if (item.totalFileCount > 1 && item.selectedFileCount in 1 until item.totalFileCount) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    "${item.selectedFileCount}/${item.totalFileCount} files selected",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         if (item.autoSortStatus == AutoSortStatus.SORTED && !item.sortedDestination.isNullOrBlank()) {
                             Surface(
@@ -653,6 +741,19 @@ private fun TorrentDownloadCard(
 
                 // Controls
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = item.sequential,
+                        onClick = { onToggleSequential(!item.sequential) },
+                        label = {
+                            Text(
+                                if (item.sequential) "Sequential: ON" else "Sequential: OFF",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Stream, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                    )
                     if (item.canWatchNow) {
                         Button(
                             onClick = onWatchNow,
@@ -664,17 +765,6 @@ private fun TorrentDownloadCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Watch now", style = MaterialTheme.typography.labelMedium)
                         }
-                    } else if (item.state == TorrentState.DOWNLOADING && !item.sequential && item.primaryVideoPath != null) {
-                        OutlinedButton(
-                            onClick = onEnableSequential,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Rounded.Stream, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Buffer to watch", style = MaterialTheme.typography.labelSmall)
-                        }
                     }
 
                     val isPaused = item.state == TorrentState.PAUSED || item.state == TorrentState.COMPLETED
@@ -684,6 +774,11 @@ private fun TorrentDownloadCard(
                             contentDescription = if (isPaused) "Resume" else "Pause",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                    if (item.totalFileCount > 0) {
+                        IconButton(onClick = onEditFiles) {
+                            Icon(Icons.Rounded.Checklist, contentDescription = "Select files", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     IconButton(onClick = onDiagnostics) {
                         Icon(Icons.Rounded.Info, contentDescription = "Diagnostics", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -704,8 +799,9 @@ private fun TorrentDownloadCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val remText = if (item.remainingBytes > 0L) "  ·  Left ${TorrentFormatters.formatBytes(item.remainingBytes)}" else ""
                 Text(
-                    "${TorrentFormatters.formatBytes(item.downloadedBytes)} / ${TorrentFormatters.formatBytes(item.totalBytes)}",
+                    "${TorrentFormatters.formatBytes(item.downloadedBytes)} / ${TorrentFormatters.formatBytes(item.totalBytes)}$remText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -935,6 +1031,108 @@ private fun AddTorrentPreviewDialog(
                         Spacer(Modifier.width(6.dp))
                         Text("Start download", fontWeight = FontWeight.SemiBold)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopEditTorrentFilesDialog(
+    torrent: TorrentItemUi,
+    loadFiles: suspend () -> List<TorrentFileItem>,
+    onDismiss: () -> Unit,
+    onSave: (Set<Int>) -> Unit
+) {
+    var files by remember(torrent.infoHash) { mutableStateOf<List<TorrentFileItem>?>(null) }
+    val selected = remember(torrent.infoHash) { mutableStateMapOf<Int, Boolean>() }
+
+    LaunchedEffect(torrent.infoHash) {
+        val loaded = loadFiles()
+        selected.clear()
+        loaded.forEach { selected[it.index] = it.selected }
+        files = loaded
+    }
+
+    val currentFiles = files.orEmpty()
+    val selectedCount = currentFiles.count { selected[it.index] == true }
+    val selectedSize = currentFiles.filter { selected[it.index] == true }.sumOf { it.sizeBytes }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(min = 520.dp, max = 660.dp).heightIn(max = 660.dp)
+        ) {
+            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Select files", style = MaterialTheme.typography.titleLarge)
+                Text(torrent.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (files == null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Selected ${TorrentFormatters.formatBytes(selectedSize)} ($selectedCount/${currentFiles.size} files)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = { currentFiles.forEach { selected[it.index] = true } }) { Text("All") }
+                            TextButton(onClick = { currentFiles.forEach { selected[it.index] = it.isVideo } }) { Text("Videos only") }
+                            TextButton(onClick = { currentFiles.forEach { selected[it.index] = false } }) { Text("None") }
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        items(currentFiles, key = { it.index }) { f ->
+                            val isChecked = selected[f.index] ?: f.selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selected[f.index] = !isChecked }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = isChecked, onCheckedChange = { selected[f.index] = it })
+                                Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                    Text(
+                                        f.path,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (f.isDangerous) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val pct = String.format(Locale.US, "%.0f%%", f.progress * 100f)
+                                    Text(
+                                        "${TorrentFormatters.formatBytes(f.downloadedBytes)} / ${TorrentFormatters.formatBytes(f.sizeBytes)} ($pct)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = selectedCount > 0,
+                        onClick = { onSave(selected.filterValues { it }.keys) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Apply selection") }
                 }
             }
         }

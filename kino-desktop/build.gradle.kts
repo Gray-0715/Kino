@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.kino.desktop"
-version = "1.1.2"
+version = "1.2.1"
 
 fun resolveGitShortSha(): String = runCatching {
     val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
@@ -86,11 +86,11 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Kino"
-            packageVersion = "1.1.2"
+            packageVersion = project.version.toString()
             description = "Kino — Offline Video Player"
             vendor = "Kino"
             copyright = "GPLv3"
-            modules("java.base", "java.desktop", "java.sql", "java.naming", "java.logging", "jdk.unsupported")
+            modules("java.base", "java.desktop", "java.sql", "java.naming", "java.logging", "java.net.http", "jdk.crypto.ec", "jdk.unsupported")
             windows {
                 iconFile.set(project.file("src/main/resources/icons/kino.ico"))
                 menuGroup = "Kino"

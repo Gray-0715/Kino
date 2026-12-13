@@ -49,6 +49,9 @@ class LibraryRepository(
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val resumeThumbJobs = ConcurrentHashMap<String, Job>()
 
+    @Volatile var onLocalProgressMutated: ((fingerprint: String, explicitReset: Boolean) -> Unit)? = null
+    @Volatile var onLocalSeriesOverrideMutated: ((seriesId: String) -> Unit)? = null
+
     private val homeSnapshot: Flow<HomeLibraryData> = combine(
         database.observeAllActiveMediaIncludingAdHoc(),
         database.observeAllSeries(),
@@ -134,72 +137,81 @@ class LibraryRepository(
         positionMs: Long,
         durationMs: Long,
         recordHistory: Boolean = false,
-        ended: Boolean = false
-    ) = database.withTransaction {
-        val nowMs = System.currentTimeMillis()
-        val settings = preferencesRepository.current()
-        val existing = database.getProgress(fingerprint)
-        val effectiveDuration = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L)
-        val clampedPos = if (effectiveDuration > 0L) positionMs.coerceIn(0L, effectiveDuration) else positionMs.coerceAtLeast(0L)
+        ended: Boolean = false,
+        triggerSync: Boolean = false
+    ) {
+        database.withTransaction {
+            val nowMs = System.currentTimeMillis()
+            val settings = preferencesRepository.current()
+            val existing = database.getProgress(fingerprint)
+            val effectiveDuration = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L)
+            val clampedPos = if (effectiveDuration > 0L) positionMs.coerceIn(0L, effectiveDuration) else positionMs.coerceAtLeast(0L)
 
-        val watchedNow = ended || ResumePolicy.isConsideredWatched(
-            positionMs = clampedPos,
-            durationMs = effectiveDuration,
-            watchedThresholdPercent = settings.watchedThresholdPercent
-        )
+            val watchedNow = ended || ResumePolicy.isConsideredWatched(
+                positionMs = clampedPos,
+                durationMs = effectiveDuration,
+                watchedThresholdPercent = settings.watchedThresholdPercent
+            )
 
-        val updated = (existing ?: WatchProgressEntity(fingerprint = fingerprint)).copy(
-            positionMs = clampedPos,
-            durationMs = effectiveDuration,
-            isWatched = watchedNow,
-            lastWatchedAtMs = nowMs,
-            hiddenFromContinue = false
-        )
-        database.upsertProgress(updated)
-        database.clearNewBadge(fingerprint)
-        if (effectiveDuration > 0L) database.updateDuration(fingerprint, effectiveDuration)
-        if (watchedNow) restoreBaseThumbnailIfNeeded(fingerprint)
+            val updated = (existing ?: WatchProgressEntity(fingerprint = fingerprint)).copy(
+                positionMs = clampedPos,
+                durationMs = effectiveDuration,
+                isWatched = watchedNow,
+                lastWatchedAtMs = nowMs,
+                hiddenFromContinue = false
+            )
+            database.upsertProgress(updated)
+            database.clearNewBadge(fingerprint)
+            if (effectiveDuration > 0L) database.updateDuration(fingerprint, effectiveDuration)
+            if (watchedNow) restoreBaseThumbnailIfNeeded(fingerprint)
 
-        if (recordHistory) {
-            val media = database.getByFingerprint(fingerprint)
-            if (media != null) {
-                val sub = if (media.isSeries && media.season != null && media.episode != null) {
-                    formatSeasonEp(media.season, media.episode, media.episodeEnd)
-                } else "Movie"
-                database.deleteRecentHistoryForSameMedia(fingerprint, nowMs - 10 * 60_000L)
-                database.insertWatchHistory(
-                    WatchHistoryEntity(
-                        fingerprint = fingerprint,
-                        title = media.seriesTitle,
-                        subtitle = media.episodeTitle?.let { "$sub · $it" } ?: sub,
-                        watchedAtMs = nowMs,
-                        positionMs = clampedPos,
-                        durationMs = effectiveDuration,
-                        thumbnailPath = media.thumbnailPath
+            if (recordHistory) {
+                val media = database.getByFingerprint(fingerprint)
+                if (media != null) {
+                    val sub = if (media.isSeries && media.season != null && media.episode != null) {
+                        formatSeasonEp(media.season, media.episode, media.episodeEnd)
+                    } else "Movie"
+                    database.deleteRecentHistoryForSameMedia(fingerprint, nowMs - 10 * 60_000L)
+                    database.insertWatchHistory(
+                        WatchHistoryEntity(
+                            fingerprint = fingerprint,
+                            title = media.seriesTitle,
+                            subtitle = media.episodeTitle?.let { "$sub · $it" } ?: sub,
+                            watchedAtMs = nowMs,
+                            positionMs = clampedPos,
+                            durationMs = effectiveDuration,
+                            thumbnailPath = media.thumbnailPath
+                        )
                     )
-                )
+                }
             }
+        }
+        if (triggerSync || ended) {
+            onLocalProgressMutated?.invoke(fingerprint, false)
         }
     }
 
-    suspend fun markWatched(fingerprint: String, watched: Boolean) = database.withTransaction {
-        val nowMs = System.currentTimeMillis()
-        val existing = database.getProgress(fingerprint)
-        val media = database.getByFingerprint(fingerprint)
-        val dur = existing?.durationMs?.takeIf { it > 0L } ?: media?.durationMs ?: 0L
-        database.upsertProgress(
-            (existing ?: WatchProgressEntity(fingerprint = fingerprint)).copy(
-                positionMs = if (watched) dur else 0L,
-                durationMs = dur,
-                isWatched = watched,
-                lastWatchedAtMs = if (watched) nowMs else (existing?.lastWatchedAtMs ?: 0L),
-                hiddenFromContinue = false
+    suspend fun markWatched(fingerprint: String, watched: Boolean) {
+        database.withTransaction {
+            val nowMs = System.currentTimeMillis()
+            val existing = database.getProgress(fingerprint)
+            val media = database.getByFingerprint(fingerprint)
+            val dur = existing?.durationMs?.takeIf { it > 0L } ?: media?.durationMs ?: 0L
+            database.upsertProgress(
+                (existing ?: WatchProgressEntity(fingerprint = fingerprint)).copy(
+                    positionMs = if (watched) dur else 0L,
+                    durationMs = dur,
+                    isWatched = watched,
+                    lastWatchedAtMs = if (watched) nowMs else (existing?.lastWatchedAtMs ?: 0L),
+                    hiddenFromContinue = false
+                )
             )
-        )
-        if (watched) {
-            database.clearNewBadge(fingerprint)
-            restoreBaseThumbnailIfNeeded(fingerprint)
+            if (watched) {
+                database.clearNewBadge(fingerprint)
+                restoreBaseThumbnailIfNeeded(fingerprint)
+            }
         }
+        onLocalProgressMutated?.invoke(fingerprint, !watched)
     }
 
     suspend fun markEarlierEpisodesWatched(seriesId: String, targetSeason: Int, targetEpisode: Int) =
@@ -241,12 +253,15 @@ class LibraryRepository(
             earlier.any { ep -> database.getProgress(ep.fingerprint)?.isWatched != true }
         }
 
-    suspend fun resetProgress(fingerprint: String) = database.withTransaction {
-        val existing = database.getProgress(fingerprint) ?: return@withTransaction
-        database.upsertProgress(
-            existing.copy(positionMs = 0L, isWatched = false, lastWatchedAtMs = 0L, hiddenFromContinue = false)
-        )
-        restoreBaseThumbnailIfNeeded(fingerprint)
+    suspend fun resetProgress(fingerprint: String) {
+        database.withTransaction {
+            val existing = database.getProgress(fingerprint) ?: return@withTransaction
+            database.upsertProgress(
+                existing.copy(positionMs = 0L, isWatched = false, lastWatchedAtMs = 0L, hiddenFromContinue = false)
+            )
+            restoreBaseThumbnailIfNeeded(fingerprint)
+        }
+        onLocalProgressMutated?.invoke(fingerprint, true)
     }
 
     fun captureResumeThumbnailAsync(fingerprint: String, positionMs: Long, durationMs: Long) {
@@ -348,6 +363,7 @@ class LibraryRepository(
                 if (!previous.isNullOrBlank() && previous != dest.absolutePath && previous.startsWith(posterDir.absolutePath)) {
                     runCatching { File(previous).delete() }
                 }
+                onLocalSeriesOverrideMutated?.invoke(seriesId)
             }
         }
     }
@@ -358,6 +374,7 @@ class LibraryRepository(
         if (!previous.isNullOrBlank() && previous.startsWith(posterDir.absolutePath)) {
             runCatching { File(previous).delete() }
         }
+        onLocalSeriesOverrideMutated?.invoke(seriesId)
     }
 
     suspend fun saveSeriesSubtitlePreference(seriesId: String, language: String?, disabled: Boolean) =

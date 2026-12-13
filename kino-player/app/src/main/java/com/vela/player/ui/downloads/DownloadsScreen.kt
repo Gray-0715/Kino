@@ -1,11 +1,15 @@
 package com.vela.player.ui.downloads
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,7 +68,18 @@ fun DownloadsScreen(
     var magnetInput by remember { mutableStateOf("") }
     var removeTarget by remember { mutableStateOf<TorrentItemUi?>(null) }
     var diagTargetHash by remember { mutableStateOf<String?>(null) }
+    var editFilesTarget by remember { mutableStateOf<TorrentItemUi?>(null) }
+    var batteryBannerDismissed by remember { mutableStateOf(false) }
+    var batteryUnrestricted by remember {
+        mutableStateOf(isBatteryOptimizationIgnored(context))
+    }
     val scope = rememberCoroutineScope()
+
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        batteryUnrestricted = isBatteryOptimizationIgnored(context)
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -119,9 +135,10 @@ fun DownloadsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(bottom = bottomBarPadding.calculateBottomPadding())
+            .padding(bottom = bottomBarPadding.calculateBottomPadding()),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(modifier = Modifier.fillMaxSize().widthIn(max = 920.dp).statusBarsPadding()) {
             // Header
             Row(
                 modifier = Modifier
@@ -140,7 +157,7 @@ fun DownloadsScreen(
                         stats.engineError != null -> stats.engineError!!
                         stats.waitingForWifi -> "Paused · Waiting for Wi-Fi"
                         !stats.engineReady -> "Starting BitTorrent engine…"
-                        else -> "↓ ${TorrentFormatters.formatSpeed(stats.totalDownloadRateBps)} · ↑ ${TorrentFormatters.formatSpeed(stats.totalUploadRateBps)} · DHT ${stats.dhtNodes}"
+                        else -> "BitTorrent · ${stats.activeCount} active"
                     }
                     Text(
                         subtitle,
@@ -176,6 +193,15 @@ fun DownloadsScreen(
                 }
             }
 
+            // Compact live session stats panel (Speed, Peers, Seeds, DHT, Listen port reachable)
+            if (stats.engineReady) {
+                AndroidSessionStatsStrip(
+                    stats = stats,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+
             if (isInspecting) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -205,6 +231,45 @@ fun DownloadsScreen(
                         )
                         TextButton(onClick = { viewModel.setWifiOnly(false) }) {
                             Text("Allow mobile data", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            if (!batteryUnrestricted && !batteryBannerDismissed && torrents.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            "Allow unrestricted battery so Android doesn't throttle downloads.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            launchBatteryExemptionRequest(context, batteryLauncher)
+                        }) {
+                            Text("Allow", style = MaterialTheme.typography.labelMedium)
+                        }
+                        IconButton(
+                            onClick = { batteryBannerDismissed = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -288,13 +353,16 @@ fun DownloadsScreen(
                             },
                             onRemove = { removeTarget = item },
                             onDiagnostics = { diagTargetHash = item.infoHash },
+                            onEditFiles = { editFilesTarget = item },
                             onWatchNow = {
                                 val vp = item.primaryVideoPath
                                 if (vp != null && File(vp).isFile) {
                                     onWatchFile(Uri.fromFile(File(vp)))
                                 }
                             },
-                            onEnableSequential = { viewModel.enableSequentialForWatch(item.infoHash) }
+                            onToggleSequential = { enabled ->
+                                viewModel.setSequential(item.infoHash, enabled)
+                            }
                         )
                     }
                 }
@@ -394,6 +462,26 @@ fun DownloadsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editFilesTarget?.let { target ->
+        AndroidEditTorrentFilesDialog(
+            torrent = target,
+            loadFiles = { viewModel.getTorrentFiles(target.infoHash) },
+            onDismiss = { editFilesTarget = null },
+            onSave = { selectedSet ->
+                scope.launch {
+                    viewModel.updateFileSelection(target.infoHash, selectedSet)
+                        .onSuccess {
+                            editFilesTarget = null
+                            snackbarHostState.showSnackbar("File selection updated (${selectedSet.size} selected)")
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.message ?: "Failed to update files")
+                        }
+                }
             }
         )
     }
@@ -557,21 +645,85 @@ fun DownloadsScreen(
 }
 
 @Composable
+private fun AndroidSessionStatsStrip(
+    stats: TorrentSessionStats,
+    modifier: Modifier = Modifier
+) {
+    val portColor = when (stats.portReachable) {
+        true -> Color(0xFF34D399)
+        false -> Color(0xFFFBBF24)
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val portLabel = when (stats.portReachable) {
+        true -> "Port ${stats.listenPort}: Reachable"
+        false -> "Port ${stats.listenPort}: Not reachable"
+        null -> "Port ${stats.listenPort}: Checking"
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "↓ ${TorrentFormatters.formatSpeed(stats.totalDownloadRateBps)}  ·  ↑ ${TorrentFormatters.formatSpeed(stats.totalUploadRateBps)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "Seeds ${stats.totalSeeds} · Peers ${stats.totalPeers}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "DHT ${stats.dhtNodes} nodes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    portLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = portColor,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AndroidTorrentCard(
     item: TorrentItemUi,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRemove: () -> Unit,
     onDiagnostics: () -> Unit,
+    onEditFiles: () -> Unit,
     onWatchNow: () -> Unit,
-    onEnableSequential: () -> Unit
+    onToggleSequential: (Boolean) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (item.hasDangerousFiles) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+            if (item.hasDangerousFiles || item.state == TorrentState.ERROR) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
@@ -580,11 +732,15 @@ private fun AndroidTorrentCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         val badgeColor = when (item.state) {
                             TorrentState.DOWNLOADING -> MaterialTheme.colorScheme.primary
                             TorrentState.SEEDING, TorrentState.COMPLETED -> Color(0xFF10B981)
                             TorrentState.ERROR -> MaterialTheme.colorScheme.error
+                            TorrentState.FETCHING_METADATA, TorrentState.CHECKING -> Color(0xFFFBBF24)
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         Surface(shape = RoundedCornerShape(6.dp), color = badgeColor.copy(alpha = 0.16f)) {
@@ -599,6 +755,16 @@ private fun AndroidTorrentCard(
                             String.format(Locale.US, "%.1f%%", item.progress * 100f),
                             style = MaterialTheme.typography.labelMedium
                         )
+                        if (item.totalFileCount > 1 && item.selectedFileCount in 1 until item.totalFileCount) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Text(
+                                    "${item.selectedFileCount}/${item.totalFileCount} files",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (item.autoSortStatus == AutoSortStatus.UNSORTED) {
                             Text("_Unsorted", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFBBF24))
                         } else if (item.autoSortStatus == AutoSortStatus.SORTED) {
@@ -609,7 +775,12 @@ private fun AndroidTorrentCard(
 
                 val isPaused = item.state == TorrentState.PAUSED || item.state == TorrentState.COMPLETED
                 IconButton(onClick = if (isPaused) onResume else onPause) {
-                    Icon(if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null)
+                    Icon(if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = if (isPaused) "Resume" else "Pause")
+                }
+                if (item.totalFileCount > 0) {
+                    IconButton(onClick = onEditFiles) {
+                        Icon(Icons.Rounded.Checklist, contentDescription = "Select files", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 IconButton(onClick = onDiagnostics) {
                     Icon(Icons.Rounded.Info, contentDescription = "Diagnostics", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -621,11 +792,12 @@ private fun AndroidTorrentCard(
 
             AnimatedProgressBar(progress = item.progress, height = 4.dp)
 
+            val remainingLabel = if (item.remainingBytes > 0L) " · Left ${TorrentFormatters.formatBytes(item.remainingBytes)}" else ""
             Text(
-                "${TorrentFormatters.formatBytes(item.downloadedBytes)} / ${TorrentFormatters.formatBytes(item.totalBytes)} · ↓ ${TorrentFormatters.formatSpeed(item.downloadRateBps)} · ETA ${TorrentFormatters.formatEta(item.etaSeconds)}",
+                "${TorrentFormatters.formatBytes(item.downloadedBytes)} / ${TorrentFormatters.formatBytes(item.totalBytes)}$remainingLabel · ↓ ${TorrentFormatters.formatSpeed(item.downloadRateBps)} · ETA ${TorrentFormatters.formatEta(item.etaSeconds)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -634,23 +806,57 @@ private fun AndroidTorrentCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (item.canWatchNow) {
-                Button(
-                    onClick = onWatchNow,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Watch now")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = item.sequential,
+                    onClick = { onToggleSequential(!item.sequential) },
+                    label = {
+                        Text(
+                            if (item.sequential) "Sequential: ON" else "Sequential: OFF",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Stream,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                )
+                if (item.canWatchNow) {
+                    Button(
+                        onClick = onWatchNow,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Watch now", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-            } else if (item.state == TorrentState.DOWNLOADING && !item.sequential && item.primaryVideoPath != null) {
-                OutlinedButton(
-                    onClick = onEnableSequential,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp)
+            }
+
+            if (!item.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Prioritize for Watch Now", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                        Text(
+                            item.errorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -688,20 +894,32 @@ private fun AndroidAddTorrentDialog(
             preview.files.forEach { put(it.index, !it.isDangerous) }
         }
     }
+    val selectedCount = preview.files.count { selected[it.index] == true }
+    val selectedSize = preview.files.filter { selected[it.index] == true }.sumOf { it.sizeBytes }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp)
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .heightIn(max = 640.dp)
         ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Add torrent", style = MaterialTheme.typography.titleLarge)
                 Text(preview.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (preview.totalSizeBytes > 0L) "${TorrentFormatters.formatBytes(preview.totalSizeBytes)} · ${preview.files.size} files"
-                    else "Metadata pending",
+                    if (preview.totalSizeBytes > 0L) {
+                        "Selected ${TorrentFormatters.formatBytes(selectedSize)} ($selectedCount/${preview.files.size} files) · Torrent total ${TorrentFormatters.formatBytes(preview.totalSizeBytes)}"
+                    } else {
+                        "Metadata pending — files will appear once connected to peers"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -733,10 +951,22 @@ private fun AndroidAddTorrentDialog(
                 )
 
                 if (preview.files.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Files", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { preview.files.forEach { selected[it.index] = true } }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("All") }
+                            TextButton(onClick = { preview.files.forEach { selected[it.index] = it.isVideo } }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Videos") }
+                            TextButton(onClick = { preview.files.forEach { selected[it.index] = false } }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("None") }
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 170.dp)
+                            .heightIn(max = 180.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                     ) {
@@ -773,7 +1003,7 @@ private fun AndroidAddTorrentDialog(
                     Switch(checked = autoSort, onCheckedChange = { autoSort = it })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Sequential (Watch now)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Download in sequence", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = sequential, onCheckedChange = { sequential = it })
                 }
 
@@ -787,6 +1017,132 @@ private fun AndroidAddTorrentDialog(
                     ) { Text("Download", fontWeight = FontWeight.SemiBold) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AndroidEditTorrentFilesDialog(
+    torrent: TorrentItemUi,
+    loadFiles: suspend () -> List<TorrentFileItem>,
+    onDismiss: () -> Unit,
+    onSave: (Set<Int>) -> Unit
+) {
+    var files by remember(torrent.infoHash) { mutableStateOf<List<TorrentFileItem>?>(null) }
+    val selected = remember(torrent.infoHash) { mutableStateMapOf<Int, Boolean>() }
+
+    LaunchedEffect(torrent.infoHash) {
+        val loaded = loadFiles()
+        selected.clear()
+        loaded.forEach { selected[it.index] = it.selected }
+        files = loaded
+    }
+
+    val currentFiles = files.orEmpty()
+    val selectedCount = currentFiles.count { selected[it.index] == true }
+    val selectedSize = currentFiles.filter { selected[it.index] == true }.sumOf { it.sizeBytes }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .heightIn(max = 620.dp)
+        ) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Select files", style = MaterialTheme.typography.titleLarge)
+                Text(torrent.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (files == null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    Text(
+                        "Selected ${TorrentFormatters.formatBytes(selectedSize)} ($selectedCount/${currentFiles.size} files)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { currentFiles.forEach { selected[it.index] = true } }) { Text("All") }
+                        TextButton(onClick = { currentFiles.forEach { selected[it.index] = it.isVideo } }) { Text("Videos") }
+                        TextButton(onClick = { currentFiles.forEach { selected[it.index] = false } }) { Text("None") }
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                    ) {
+                        items(currentFiles, key = { it.index }) { f ->
+                            val isChecked = selected[f.index] ?: f.selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selected[f.index] = !isChecked }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = isChecked, onCheckedChange = { selected[f.index] = it })
+                                Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
+                                    Text(
+                                        File(f.path).name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (f.isDangerous) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val pct = String.format(Locale.US, "%.0f%%", f.progress * 100f)
+                                    Text(
+                                        "${TorrentFormatters.formatBytes(f.downloadedBytes)} / ${TorrentFormatters.formatBytes(f.sizeBytes)} ($pct)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = selectedCount > 0,
+                        onClick = { onSave(selected.filterValues { it }.keys) },
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("Apply") }
+                }
+            }
+        }
+    }
+}
+
+internal fun isBatteryOptimizationIgnored(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(true)
+}
+
+@SuppressLint("BatteryLife")
+internal fun launchBatteryExemptionRequest(
+    context: Context,
+    launcher: androidx.activity.result.ActivityResultLauncher<Intent>
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = Uri.parse("package:${context.packageName}")
+    }
+    runCatching {
+        launcher.launch(direct)
+    }.onFailure {
+        runCatching {
+            launcher.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
     }
 }

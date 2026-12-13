@@ -1,6 +1,7 @@
 package com.kino.desktop.data.preferences
 
 import com.kino.desktop.data.local.AppPaths
+import com.kino.desktop.data.sync.SyncSettings
 import com.kino.desktop.data.torrent.TorrentSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -80,7 +81,8 @@ data class UserSettings(
     val autoBackupToDocuments: Boolean = false,
     val thumbnailCacheVersion: Int = 1,
     val windowBounds: WindowBounds = WindowBounds(),
-    val torrent: TorrentSettings = TorrentSettings()
+    val torrent: TorrentSettings = TorrentSettings(),
+    val sync: SyncSettings = SyncSettings()
 )
 
 class UserPreferencesRepository(
@@ -170,6 +172,19 @@ class UserPreferencesRepository(
                 maxActiveDownloads = t.maxActiveDownloads.coerceIn(1, 20),
                 stopSeedRatio = t.stopSeedRatio.coerceIn(0f, 50f),
                 listenPort = t.listenPort.coerceIn(1024, 65535)
+            )
+        )
+    }
+
+    suspend fun updateSyncSettings(transform: (SyncSettings) -> SyncSettings) = update { s ->
+        val next = transform(s.sync)
+        s.copy(
+            sync = next.copy(
+                serverUrl = next.serverUrl.trim(),
+                deviceName = next.deviceName.trim(),
+                authToken = next.authToken.trim(),
+                lastSyncAtMs = next.lastSyncAtMs.coerceAtLeast(0L),
+                lastServerCursorMs = next.lastServerCursorMs.coerceAtLeast(0L)
             )
         )
     }

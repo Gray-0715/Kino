@@ -20,6 +20,7 @@ import com.vela.player.data.repository.LibraryRepository
 import com.vela.player.data.scanner.LibraryScanWorker
 import com.vela.player.data.scanner.MediaStoreScanObserver
 import com.vela.player.data.scanner.PeriodicBackupWorker
+import com.vela.player.data.sync.KinoSyncManager
 import com.vela.player.data.torrent.TorrentForegroundService
 import com.vela.player.playback.DynamicShortcutUpdater
 import com.vela.player.playback.VelaPlayerManager
@@ -44,6 +45,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var playerManager: VelaPlayerManager
+
+    @Inject
+    lateinit var syncManager: KinoSyncManager
 
     private var pendingDeepLink by mutableStateOf<DeepLinkRequest?>(null)
     private var isInPipMode by mutableStateOf(false)
@@ -80,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     LibraryScanWorker.schedulePeriodicScan(applicationContext)
                     PeriodicBackupWorker.schedule(applicationContext)
                 }
+                syncManager.pullIfDueAsync(minIntervalMs = 0L)
             }
         }
 
@@ -96,6 +101,11 @@ class MainActivity : ComponentActivity() {
                 onRequestPip = { tryEnterPipMode() }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncManager.pullIfDueAsync()
     }
 
     override fun onNewIntent(intent: Intent) {

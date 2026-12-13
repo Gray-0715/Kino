@@ -34,8 +34,8 @@ android {
         applicationId = "com.vela.player"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 6
+        versionName = "1.2.1"
 
         buildConfigField("String", "GIT_SHA", "\"${resolveGitShortSha(rootProject.projectDir)}\"")
         buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")

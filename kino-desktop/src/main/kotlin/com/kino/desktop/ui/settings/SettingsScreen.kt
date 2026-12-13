@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kino.desktop.data.local.AppPaths
@@ -27,6 +29,7 @@ import com.kino.desktop.data.preferences.ThemeMode
 import com.kino.desktop.data.preferences.UserPreferencesRepository
 import com.kino.desktop.data.repository.LibraryRepository
 import com.kino.desktop.data.scanner.BackupManager
+import com.kino.desktop.data.sync.DesktopSyncManager
 import com.kino.desktop.data.tmdb.TmdbMetadataFetcher
 import com.kino.desktop.platform.WindowsIntegration
 import com.kino.desktop.ui.player.DesktopOverlaySheet
@@ -45,6 +48,7 @@ fun SettingsScreen(
     repository: LibraryRepository,
     backupManager: BackupManager,
     tmdbFetcher: TmdbMetadataFetcher,
+    syncManager: DesktopSyncManager,
     onRescanNow: () -> Unit,
     onPlayFromHistory: (fingerprint: String) -> Unit,
     onPickFolder: () -> File?,
@@ -52,6 +56,7 @@ fun SettingsScreen(
     onPickImportFile: () -> File?
 ) {
     val settings by preferencesRepository.settingsFlow.collectAsState()
+    val syncState by syncManager.uiState.collectAsState()
     val history by remember { repository.observeWatchHistory() }.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -566,6 +571,130 @@ fun SettingsScreen(
                                 },
                                 shape = RoundedCornerShape(10.dp)
                             ) { Text("Default Apps") }
+                        }
+                    }
+                }
+            }
+
+            // 7b. Cross-Device Sync (OFF by default)
+            item(key = "cross_device_sync") {
+                val sCfg = settings.sync
+                var serverUrlText by remember(sCfg.serverUrl) { mutableStateOf(sCfg.serverUrl) }
+                var deviceNameText by remember(sCfg.deviceName) { mutableStateOf(sCfg.deviceName) }
+                var tokenText by remember(sCfg.authToken) { mutableStateOf(sCfg.authToken) }
+                var showToken by remember { mutableStateOf(false) }
+
+                SettingsGroupCard(title = "Cross-device sync", icon = Icons.Rounded.Sync) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Enable cross-device sync", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (sCfg.enabled) "Syncs watch progress, watched state & series covers over HTTPS"
+                                else "Off · Fully offline",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = sCfg.enabled,
+                            onCheckedChange = { checked ->
+                                scope.launch { preferencesRepository.updateSyncSettings { it.copy(enabled = checked) } }
+                            }
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = serverUrlText,
+                            onValueChange = { v ->
+                                serverUrlText = v
+                                scope.launch { preferencesRepository.updateSyncSettings { it.copy(serverUrl = v) } }
+                            },
+                            label = { Text("Server URL (https://…)") },
+                            placeholder = { Text("https://yourdomain.com/kino-sync") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1.4f)
+                        )
+                        OutlinedTextField(
+                            value = deviceNameText,
+                            onValueChange = { v ->
+                                deviceNameText = v
+                                scope.launch { preferencesRepository.updateSyncSettings { it.copy(deviceName = v) } }
+                            },
+                            label = { Text("Device name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = tokenText,
+                        onValueChange = { v ->
+                            tokenText = v
+                            scope.launch { preferencesRepository.updateSyncSettings { it.copy(authToken = v) } }
+                        },
+                        label = { Text("Secret device token") },
+                        singleLine = true,
+                        visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showToken = !showToken }) {
+                                Icon(
+                                    imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showToken) "Hide token" else "Show token"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    val effectiveLastSync = maxOf(syncState.lastSyncAtMs, sCfg.lastSyncAtMs)
+                    val lastSyncLabel = if (effectiveLastSync > 0L) {
+                        "Last sync: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(effectiveLastSync))}"
+                    } else {
+                        "Last sync: Never"
+                    }
+                    val statusLine = syncState.statusMessage.ifBlank { sCfg.lastStatus }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (syncState.pendingCount > 0) "$lastSyncLabel · ${syncState.pendingCount} queued" else lastSyncLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (statusLine.isNotBlank()) {
+                                Text(
+                                    text = statusLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (syncState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Button(
+                            enabled = sCfg.enabled && !syncState.isSyncing,
+                            onClick = {
+                                scope.launch {
+                                    syncManager.syncNow()
+                                        .onSuccess { notify(it) }
+                                        .onFailure { notify(it.message ?: "Sync failed") }
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (syncState.isSyncing) "Syncing…" else "Sync now")
                         }
                     }
                 }

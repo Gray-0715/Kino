@@ -7,9 +7,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vela.player.data.sync.SyncSettings
+import com.vela.player.data.sync.defaultAndroidDeviceName
 import com.vela.player.data.torrent.TorrentSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -62,7 +65,8 @@ data class UserSettings(
     val tmdbEnabled: Boolean = false,
     val tmdbApiKey: String = "",
     val autoBackupToDocuments: Boolean = false,
-    val torrent: TorrentSettings = TorrentSettings()
+    val torrent: TorrentSettings = TorrentSettings(),
+    val sync: SyncSettings = SyncSettings()
 )
 
 fun defaultLibraryFolders(): Set<String> {
@@ -124,6 +128,15 @@ class UserPreferencesRepository @Inject constructor(
         val TORRENT_STOP_RATIO_HUNDREDTHS = intPreferencesKey("torrent_stop_ratio_hundredths")
         val TORRENT_WIFI_ONLY = booleanPreferencesKey("torrent_wifi_only")
         val TORRENT_LISTEN_PORT = intPreferencesKey("torrent_listen_port")
+
+        // Cross-device sync settings (OFF by default)
+        val SYNC_ENABLED = booleanPreferencesKey("sync_enabled")
+        val SYNC_SERVER_URL = stringPreferencesKey("sync_server_url")
+        val SYNC_DEVICE_NAME = stringPreferencesKey("sync_device_name")
+        val SYNC_AUTH_TOKEN = stringPreferencesKey("sync_auth_token")
+        val SYNC_LAST_AT_MS = longPreferencesKey("sync_last_at_ms")
+        val SYNC_LAST_CURSOR_MS = longPreferencesKey("sync_last_cursor_ms")
+        val SYNC_LAST_STATUS = stringPreferencesKey("sync_last_status")
     }
 
     val settingsFlow: Flow<UserSettings> = context.velaDataStore.data.map { prefs ->
@@ -168,10 +181,19 @@ class UserPreferencesRepository @Inject constructor(
                 autoSortOnComplete = prefs[Keys.TORRENT_AUTO_SORT] ?: true,
                 downloadLimitKbps = prefs[Keys.TORRENT_DL_LIMIT_KBPS] ?: 0,
                 uploadLimitKbps = prefs[Keys.TORRENT_UL_LIMIT_KBPS] ?: 0,
-                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 3,
+                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 4,
                 stopSeedRatio = (prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] ?: 100) / 100f,
                 wifiOnly = prefs[Keys.TORRENT_WIFI_ONLY] ?: true,
-                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 6881
+                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 51413
+            ),
+            sync = SyncSettings(
+                enabled = prefs[Keys.SYNC_ENABLED] ?: false,
+                serverUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
+                deviceName = prefs[Keys.SYNC_DEVICE_NAME] ?: defaultAndroidDeviceName(),
+                authToken = prefs[Keys.SYNC_AUTH_TOKEN] ?: "",
+                lastSyncAtMs = prefs[Keys.SYNC_LAST_AT_MS] ?: 0L,
+                lastServerCursorMs = prefs[Keys.SYNC_LAST_CURSOR_MS] ?: 0L,
+                lastStatus = prefs[Keys.SYNC_LAST_STATUS] ?: ""
             )
         )
     }
@@ -320,10 +342,10 @@ class UserPreferencesRepository @Inject constructor(
                 autoSortOnComplete = prefs[Keys.TORRENT_AUTO_SORT] ?: true,
                 downloadLimitKbps = prefs[Keys.TORRENT_DL_LIMIT_KBPS] ?: 0,
                 uploadLimitKbps = prefs[Keys.TORRENT_UL_LIMIT_KBPS] ?: 0,
-                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 3,
+                maxActiveDownloads = prefs[Keys.TORRENT_MAX_ACTIVE] ?: 4,
                 stopSeedRatio = (prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] ?: 100) / 100f,
                 wifiOnly = prefs[Keys.TORRENT_WIFI_ONLY] ?: true,
-                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 6881
+                listenPort = prefs[Keys.TORRENT_LISTEN_PORT] ?: 51413
             )
             val updated = transform(current)
             prefs[Keys.TORRENT_SAVE_FOLDER] = updated.saveFolder.trim()
@@ -334,6 +356,28 @@ class UserPreferencesRepository @Inject constructor(
             prefs[Keys.TORRENT_STOP_RATIO_HUNDREDTHS] = (updated.stopSeedRatio.coerceIn(0f, 50f) * 100f).toInt()
             prefs[Keys.TORRENT_WIFI_ONLY] = updated.wifiOnly
             prefs[Keys.TORRENT_LISTEN_PORT] = updated.listenPort.coerceIn(1024, 65535)
+        }
+    }
+
+    suspend fun updateSyncSettings(transform: (SyncSettings) -> SyncSettings) {
+        context.velaDataStore.edit { prefs ->
+            val current = SyncSettings(
+                enabled = prefs[Keys.SYNC_ENABLED] ?: false,
+                serverUrl = prefs[Keys.SYNC_SERVER_URL] ?: "",
+                deviceName = prefs[Keys.SYNC_DEVICE_NAME] ?: defaultAndroidDeviceName(),
+                authToken = prefs[Keys.SYNC_AUTH_TOKEN] ?: "",
+                lastSyncAtMs = prefs[Keys.SYNC_LAST_AT_MS] ?: 0L,
+                lastServerCursorMs = prefs[Keys.SYNC_LAST_CURSOR_MS] ?: 0L,
+                lastStatus = prefs[Keys.SYNC_LAST_STATUS] ?: ""
+            )
+            val updated = transform(current)
+            prefs[Keys.SYNC_ENABLED] = updated.enabled
+            prefs[Keys.SYNC_SERVER_URL] = updated.serverUrl.trim()
+            prefs[Keys.SYNC_DEVICE_NAME] = updated.deviceName.trim()
+            prefs[Keys.SYNC_AUTH_TOKEN] = updated.authToken.trim()
+            prefs[Keys.SYNC_LAST_AT_MS] = updated.lastSyncAtMs.coerceAtLeast(0L)
+            prefs[Keys.SYNC_LAST_CURSOR_MS] = updated.lastServerCursorMs.coerceAtLeast(0L)
+            prefs[Keys.SYNC_LAST_STATUS] = updated.lastStatus
         }
     }
 }

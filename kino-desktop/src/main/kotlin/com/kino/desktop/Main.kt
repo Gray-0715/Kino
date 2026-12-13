@@ -35,6 +35,7 @@ import com.kino.desktop.data.scanner.BackupManager
 import com.kino.desktop.data.scanner.FolderWatcher
 import com.kino.desktop.data.scanner.LibraryScanner
 import com.kino.desktop.data.scanner.ThumbnailGenerator
+import com.kino.desktop.data.sync.DesktopSyncManager
 import com.kino.desktop.data.tmdb.TmdbMetadataFetcher
 import com.kino.desktop.data.torrent.DesktopTorrentEngine
 import com.kino.desktop.domain.model.HomeLibraryData
@@ -218,6 +219,14 @@ fun main(args: Array<String>) {
     val backupManager = BackupManager(database)
     val tmdbFetcher = TmdbMetadataFetcher(database, preferences)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val syncManager = DesktopSyncManager(database, preferences, appScope)
+    repository.onLocalProgressMutated = { fp, explicitReset ->
+        syncManager.onLocalProgressChanged(fp, explicitReset)
+    }
+    repository.onLocalSeriesOverrideMutated = { sid ->
+        syncManager.onLocalSeriesOverrideChanged(sid)
+    }
+    syncManager.pullIfDueAsync(minIntervalMs = 0L)
     val torrentEngine = DesktopTorrentEngine(
         preferencesRepository = preferences,
         appScope = appScope,
@@ -740,16 +749,19 @@ fun main(args: Array<String>) {
                                         }
                                     )
 
-                                    is DesktopRoute.Home -> HomeScreen(
-                                        data = homeData,
-                                        isLoading = isLoading,
-                                        scanStatus = scanStatus,
-                                        repository = repository,
-                                        onTriggerScan = { appScope.launch { scanner.scanLibrary(generateThumbnails = true) } },
-                                        onPlayMedia = { fp -> navigateTo(DesktopRoute.Player(fingerprint = fp)) },
-                                        onOpenSeries = { sid -> navigateTo(DesktopRoute.Series(sid)) },
-                                        onPickImageFile = { WindowsIntegration.pickFile(awtWindowRef, "Choose custom cover", setOf("jpg", "jpeg", "png", "webp")) }
-                                    )
+                                    is DesktopRoute.Home -> {
+                                        LaunchedEffect(Unit) { syncManager.pullIfDueAsync() }
+                                        HomeScreen(
+                                            data = homeData,
+                                            isLoading = isLoading,
+                                            scanStatus = scanStatus,
+                                            repository = repository,
+                                            onTriggerScan = { appScope.launch { scanner.scanLibrary(generateThumbnails = true) } },
+                                            onPlayMedia = { fp -> navigateTo(DesktopRoute.Player(fingerprint = fp)) },
+                                            onOpenSeries = { sid -> navigateTo(DesktopRoute.Series(sid)) },
+                                            onPickImageFile = { WindowsIntegration.pickFile(awtWindowRef, "Choose custom cover", setOf("jpg", "jpeg", "png", "webp")) }
+                                        )
+                                    }
 
                                     is DesktopRoute.Library -> LibraryScreen(
                                         data = homeData,
@@ -789,6 +801,7 @@ fun main(args: Array<String>) {
                                         repository = repository,
                                         backupManager = backupManager,
                                         tmdbFetcher = tmdbFetcher,
+                                        syncManager = syncManager,
                                         onRescanNow = { appScope.launch { scanner.scanLibrary(generateThumbnails = true) } },
                                         onPlayFromHistory = { fp -> navigateTo(DesktopRoute.Player(fingerprint = fp)) },
                                         onPickFolder = { WindowsIntegration.pickFolder(awtWindowRef) },

@@ -365,7 +365,7 @@ class VelaPlayerManager @Inject constructor(
                     }
                 }
             } else {
-                persistProgressAsync()
+                persistProgressAsync(triggerSync = true)
             }
         }
 
@@ -379,12 +379,12 @@ class VelaPlayerManager @Inject constructor(
                 readyMediaId = _exoPlayer?.currentMediaItem?.mediaId
                 persistProgressAsync(recordHistory = first)
             } else if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
-                persistProgressAsync(recordHistory = true)
+                persistProgressAsync(recordHistory = true, triggerSync = true)
             }
         }
     }
 
-    fun persistProgressAsync(recordHistory: Boolean = false) {
+    fun persistProgressAsync(recordHistory: Boolean = false, triggerSync: Boolean = false) {
         val fp = currentFingerprint ?: return
         val p = _exoPlayer ?: return
         // A failed load or an old item's callbacks must never overwrite a bookmark.
@@ -393,13 +393,13 @@ class VelaPlayerManager @Inject constructor(
         val dur = p.duration.coerceAtLeast(0L)
         val pos = if (ended && dur > 0) dur else p.currentPosition.coerceAtLeast(0L)
         val point = pos to dur
-        if (point == lastSaved && !recordHistory) return
+        if (point == lastSaved && !recordHistory && !triggerSync) return
         lastSaved = point
         val previous = pendingSave
         pendingSave = scope.launch(Dispatchers.IO) {
             previous?.join()
             try {
-                repository.savePlaybackProgress(fp, pos, dur, recordHistory, ended)
+                repository.savePlaybackProgress(fp, pos, dur, recordHistory, ended, triggerSync = triggerSync)
             } catch (e: Exception) {
                 android.util.Log.e("Vela", "Progress save failed", e)
                 scope.launch {
@@ -411,7 +411,7 @@ class VelaPlayerManager @Inject constructor(
     }
 
     fun persistProgressBlocking() {
-        persistProgressAsync()
+        persistProgressAsync(triggerSync = true)
         // Recents dismissal is the only synchronous barrier. Never wait for launcher IPC.
         val last = pendingSave ?: return
         runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000L) { last.join() } }
@@ -430,7 +430,7 @@ class VelaPlayerManager @Inject constructor(
     }
 
     fun stopAndRelease() {
-        persistProgressAsync()
+        persistProgressAsync(triggerSync = true)
         releaseInternal()
         currentFingerprint = null
     }
